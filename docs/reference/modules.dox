@@ -1,0 +1,70 @@
+/**
+ * @defgroup cl_modeling Modeling and system analysis
+ * @brief State-space models, differentiation, discretization, interconnections,
+ * stability analysis, frequency analysis, and model reduction.
+ *
+ * Keep the equilibrium or trajectory used to define a perturbation model.
+ * The Jacobians describe local behavior. Operating point offsets and drift
+ * carry the information needed to reconstruct the corresponding affine approximation.
+ */
+
+/**
+ * @defgroup cl_simulation Simulation and differential equations
+ * @brief Ordinary differential equations, boundary-value problems, hybrid modes,
+ * and sampled-data feedback.
+ *
+ * Check the final timestamp as well as the integration status when using
+ * terminal events. In a hybrid model, the state immediately before a reset
+ * and the state immediately afterwards are separate values at the same time.
+ */
+
+/**
+ * @defgroup cl_control Control design and optimal control
+ * @brief Classical controllers, linear quadratic design, robust state and output feedback,
+ * setpoint tracking, and constrained predictive control.
+ *
+ * State feedback gains use the sign convention `u = -Kx`. Finite-horizon gains
+ * and trajectories are ordered by increasing stage. Match state and input
+ * coordinates and the sample period of a policy to those used during its design.
+ * The dynamic H-infinity controller includes its feedback sign and connects as
+ * `u = K(s)y`. See @ref robust_servo_design.cpp for that connection.
+ */
+
+/**
+ * @defgroup cl_estimation State estimation
+ * @brief Filtering, fixed-interval smoothing, and moving-horizon estimation.
+ *
+ * Keep prior and posterior estimates at known times. Use the actual applied
+ * input during time propagation and the input present at measurement time for
+ * models with direct feedthrough. Use noise covariances in the time domain
+ * specified by the estimator.
+ */
+
+/**
+ * @defgroup cl_identification Identification and statistics
+ * @brief Regression, experiment design, model sensitivity, uncertainty, and
+ * frequency response estimation.
+ *
+ * Report rank and excitation with parameter estimates. Treat covariance and
+ * information derived from a fitted model as conditional on its data, noise
+ * assumptions, and local parameterization.
+ */
+
+/**
+ * @defgroup cl_optimization Numerical optimization
+ * @brief Least-squares, quadratic, nonlinear, and semidefinite programs, and
+ * iterative methods for linear systems.
+ *
+ * Use a prepared solver when its structural matrices remain fixed across
+ * solves. Check convergence and the reported residuals in original
+ * coordinates before using constrained solutions.
+ */
+
+/**
+ * @defgroup cl_robotics Robotics and mechatronics
+ * @brief Serial-chain kinematics, rigid-body dynamics, inverse kinematics,
+ * and actuator models.
+ *
+ * Establish the frame, order, and units of joint coordinates from the
+ * mechanism model before providing velocities, forces, or pose targets.
+ */

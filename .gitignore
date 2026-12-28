@@ -1,0 +1,9 @@
+/build/
+/cmake-build-*/
+/_build/
+/_install/
+/install/
+/dist/
+*.user
+*.suo
+*.vcxproj.user

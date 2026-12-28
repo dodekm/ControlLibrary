@@ -1,0 +1,15 @@
+# Motor-driven robot and thermal identification
+
+The robot example combines a rigid planar two-link arm, geared direct-current motors, and sampled joint-angle encoders. Joint positions, speeds, and armature currents form the six states. Armature voltage is the input. The geared motor model uses SI units and positive gear ratio N, with motor speed N times joint speed and joint torque N times the motor torque. The electrical equation is L di/dt = V − R i − kₑ N q̇. The model describes an ideal rigid transmission with calibrated motor constants. Rotor inertia, backlash, and drive losses are outside that actuator model.
+
+The generic rigid-body API independently checks the equilibrium gravity torques and the joint accelerations at a moving state. The example uses a scalar-generic planar model to derive the sampled state transition and its Jacobians with the same code. A time-varying finite-horizon LQ design tracks a nominal trajectory. The simulated plant uses an adaptive integrator. Encoder correction precedes the new command, and the continuous-discrete EKF predicts with the voltage actually applied during the interval.
+
+A separate synthetic data set records one-step joint speeds for states and voltages that excite both joints. The robust fit estimates two viscous-friction coefficients. A held-out data set assesses the resulting one-step prediction. The example checks the fitted parameter rank, parameter error, reduction in held-out error, and terminal tracking error. The encoder noise is seeded bounded noise. The reported normalized innovation statistic is descriptive for that experiment.
+
+The thermal example demonstrates the same derivative, ODE, estimation, and statistical interfaces in a scalar heat-loss model. It uses an analytical transient as an integration reference, fits conductance from eight synthetic temperature samples, and checks a held-out time. Its standard error is a local linearized quantity. [Robot dynamics and control conventions](https://modernrobotics.northwestern.edu/chapters/chapter8/)
+
+## Constrained joint feedback and experiment design
+
+Build `example_joint_nonlinear_mpc` to simulate a geared joint with armature current, nonlinear gravity, and a sinusoidal position measurement. The Unscented Kalman filter corrects at the sample and predicts with the voltage applied over the next interval. The controller replans with a six-step horizon, a period of 0.07 s, and a 4 V limit. On the reproducible simulation the joint ended 0.00956 rad from its target after ten steps, with maximum applied voltage 3.983 V and maximum plan feasibility residual below `6e-12` in GCC Release.
+
+Build `example_thermal_experiment` to compare two excitation schedules for a heat-loss model. The observed outputs had local sensitivity rank zero in the idle experiment and rank two in the heated experiment. The fit estimated conductance at 1.8002 W/K and heat capacity at 39.9937 J/K. The largest prediction error on the independent heating schedule was 0.000272 K.

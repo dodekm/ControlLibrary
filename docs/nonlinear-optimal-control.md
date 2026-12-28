@@ -1,0 +1,23 @@
+# Nonlinear programming and optimal control
+
+## Nonlinear programming
+
+`solve_nonlinear_program` minimizes a differentiable scalar objective subject to variable bounds and two-sided bounds on smooth constraints. Equal finite bounds define an equality. Callbacks return the objective and gradient or the constraint values and Jacobian. Bounds and callbacks use physical coordinates. Supply scaled decision variables and residuals when their units differ substantially.
+
+The dense sequential quadratic programming method uses the local constraint Jacobian and a Powell-damped BFGS approximation of the Lagrangian Hessian. The convex QP uses hard variable bounds. An elastic subproblem adds a single nonnegative relaxation to all finite nonlinear-constraint sides when the exact linearized subproblem is unavailable or the current point is infeasible. A line search uses the maximum constraint violation in an exact-penalty merit function. A nonfinite trial or a callback `std::domain_error` causes backtracking. An invalid callback shape remains an input error. [Nocedal and Wright, *Numerical Optimization*, Chapter 18](https://users.iems.northwestern.edu/~nocedal/book/toc.html)
+
+The result reports maximum constraint violation, the infinity norm of the Lagrangian gradient, and the maximum complementarity residual. A multiplier is positive at an upper bound and negative at a lower bound. Success means these residuals meet the requested local tolerances. An iteration or step limit can leave an infeasible candidate. The method is intended for small dense problems with smooth local models and meaningful starting points.
+
+## Direct multiple shooting and predictive control
+
+`solve_multiple_shooting` uses a `TimedDiscreteSystem` with step map `g(t, x, u, p)`. It fixes the initial state, optimizes the subsequent state nodes and input sequence, and enforces each interval defect `x[k+1] - g(t[k], x[k], u[k], p) = 0`. Per-node state bounds can impose a terminal component or intermediate waypoint. Path constraints and stage costs are evaluated at the start of each interval. The terminal cost is evaluated at the final time. Cost callbacks supply the intended sample or quadrature scaling. [Bock and Plitt, direct multiple shooting](https://www.sciencedirect.com/science/article/pii/S1474667017612059)
+
+For eligible longer windows with hard constraints, the local dynamics, path, terminal, and input-move Jacobians are assembled and used as sparse matrices through SQP and the structured QP. The QP solver factors the selected sparse Schur system and applies a small correction for the retained signed BFGS terms. When the working set fails verification, a bounded sparse splitting solve can identify a better active set. Candidate steps must meet the feasibility, multiplier-sign, and stationarity checks in the original coordinates. Unresolved subproblems materialize the dense Jacobian for the existing fallback. [Constrained shooting benchmarks](performance-optimization.md#stage-local-qp-solves-for-constrained-multiple-shooting)
+
+`NonlinearMpc` repeats the solve at a supplied time and state. A successful solve provides a first input and shifts the remaining input sequence to initialize the next solve. The caller owns the sampling loop and holds the returned input over the intended interval. Path feasibility is checked at the specified nodes. Continuous-time constraints between nodes require an additional model or verification. The [joint example](../examples/joint_nonlinear_mpc.cpp) applies only successful commands to a simulated motor and link.
+
+Terminal callbacks impose limits on the final state. Input-move bounds apply to differences across sampling intervals, using a supplied previous applied input at the first interval. Path and terminal rows can use explicit penalized nonnegative slacks. The result gives slack values in path and terminal row order. `solve_iteration` performs one SQP update with scheduled primal and eligible dual warm starts. The default policy emits a command on convergence. A caller can explicitly accept a finite sampled-feasible candidate at the iteration limit while retaining the raw solver status.
+
+Use [continuous-time NMPC](continuous-nmpc.md) for ODE transcription and finite intersample probes. [Scenario NMPC](scenario-nmpc.md) handles finite causal trees. [Contractive nonlinear tube MPC](nonlinear-tube-mpc.md) uses hard sampled boxes and a bounded-disturbance certificate.
+
+For unconstrained inputs, [iterative LQR](iterative-lqr.md) uses stage derivatives and a Riccati recursion. For a small linear time-invariant problem with an offline computation budget, [explicit linear MPC](explicit-linear-mpc.md) uses a precomputed piecewise-affine control law.

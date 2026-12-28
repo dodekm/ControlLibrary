@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+set(ControlLibrary_EXAMPLE_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/ControlLibrary/examples")
+
+include(CMakeFindDependencyMacro)
+find_dependency(Eigen3 3.4 NO_MODULE)
+include("${CMAKE_CURRENT_LIST_DIR}/ControlLibraryTargets.cmake")
+check_required_components(ControlLibrary)

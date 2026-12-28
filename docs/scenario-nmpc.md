@@ -1,0 +1,7 @@
+# Scenario nonlinear MPC
+
+`solve_scenario_nmpc` transcribes a finite tree of discrete nonlinear models into a constrained shooting problem. Each scenario supplies one parameter vector per interval and a positive relative probability. The objective uses normalized probabilities, and every supplied scenario must satisfy the sampled constraints to the solver tolerance. The controller assumes that the realized earlier parameter vectors are available when choosing a recourse input.
+
+The integer group labels define information at each stage. All scenarios share the first group. Equal labels at a stage use the same decision input. The tree cannot distinguish scenarios with identical available parameter histories or merge groups separated at an earlier stage. The solver assigns one control variable to each group, so sharing is exact in the decision representation. [Lucia and coauthors, multistage NMPC](https://skoge.folk.ntnu.no/prost/proceedings/adchem2015/media/papers/0233.pdf)
+
+`ScenarioNmpc` uses the shifted accepted trajectories on the next scheduled solve. Shifted controls are combined within each new information group before solving. `first_input()` returns the common root command after local convergence. A failed solve preserves the previous accepted plan. The independent tests compare the computed recourse with exact shared-prefix solutions, including an active worst-scenario terminal constraint. The finite tree covers the stated scenarios. A certificate for a continuous disturbance set requires a model and bound that cover that set.

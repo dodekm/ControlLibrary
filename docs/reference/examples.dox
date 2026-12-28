@@ -1,0 +1,45 @@
+/** @example pendulum.cpp
+ *  @brief Sampled LQR and linear MPC around a nonlinear pendulum.
+ */
+/** @example identification.cpp
+ *  @brief Batch and recursive least squares on the same dynamical data.
+ */
+/** @example particle_filter.cpp
+ *  @brief Bootstrap particle filtering with reusable in-place propagation output.
+ */
+/** @example inverse_kinematics.cpp
+ *  @brief Numerical inverse kinematics of a serial chain.
+ */
+/** @example frequency_response_batch.cpp
+ *  @brief Batched state-space frequency response checked against an analytical transfer function.
+ */
+/** @example nonlinear_trajectory.cpp
+ *  @brief Direct shooting with a bounded input sequence.
+ */
+/** @example robot_drive.cpp
+ *  @brief Differentiable motor-driven robot with estimation and tracking.
+ */
+/** @example thermal_identification.cpp
+ *  @brief Nonlinear thermal parameter estimation from simulated measurements.
+ */
+/** @example joint_nonlinear_mpc.cpp
+ *  @brief Unscented state estimation and constrained nonlinear MPC.
+ */
+/** @example explicit_and_tube_mpc.cpp
+ *  @brief Explicit regulation and tube MPC for a sampled actuator with bounded disturbance.
+ */
+/** @example thermal_experiment.cpp
+ *  @brief Thermal experiment design from output sensitivity and information.
+ */
+/** @example thermal_reduction_smoothing.cpp
+ *  @brief Model reduction and offline smoothing for a thermal system.
+ */
+/** @example continuous_joint_nmpc.cpp
+ *  @brief Constrained tracking of a torque-driven joint with interior path checks.
+ */
+/** @example nonlinear_tube_speed_control.cpp
+ *  @brief Sampled speed control under bounded disturbances using a nonlinear tube.
+ */
+/** @example robust_servo_design.cpp
+ *  @brief Dynamic H-infinity output feedback for a servo with load and sensor disturbances.
+ */

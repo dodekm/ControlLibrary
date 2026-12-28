@@ -1,0 +1,9 @@
+# Continuous-discrete extended Kalman filter
+
+The filter propagates a continuous estimate and applies corrections at explicit measurement timestamps. For model derivative f and state Jacobian F evaluated at the current mean, prediction integrates the mean and covariance equations, with covariance derivative equal to F P + P Fᵀ + Qc. Qc is the continuous process-noise spectral density in state coordinates. The measurement covariance belongs to an individual discrete sample. Use the same input convention in the measurement callback and its feedthrough. [Särkkä and Solin, Algorithm 10.24](https://users.aalto.fi/~asolin/sde-book/sde-book.pdf)
+
+Call predict_to with a held input or a time-dependent input function. When a measurement arrives, call correct at that timestamp. The nonlinear measurement Jacobian is obtained from the same model map as its value. Correction returns the innovation, its covariance, the normalized innovation squared, and the Gaussian log-likelihood. The factorization used to correct the estimate is reused for the diagnostics. Inputs, parameters and measurement residuals should be expressed in the model's declared units. Angles should use a locally continuous representation over the filtering range.
+
+The mean and covariance are committed together after a complete, valid prediction. A solver stop before the requested timestamp and a failed covariance check retain the previous estimate. This is a local first-order filter. Integration tolerances control the numerical integration error under the integrator's assumptions. Assess statistical consistency under the measurement model and reported noise assumptions.
+
+The tests compare against a scalar linear filter with an exact sampled transition and process noise, including measurement feedthrough and innovation likelihood. A second test integrates a time-dependent input and checks rollback and timestamp ordering.

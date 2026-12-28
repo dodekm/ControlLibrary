@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Doxygen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends doxygen
+      - name: Generate the API reference
+        run: |
+          cmake -S cmake/documentation -B build/doxygen
+          cmake --build build/doxygen --target docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controllibrary-api-reference
+          path: build/doxygen/html/
+          if-no-files-found: error
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: gcc
+            configuration: Release
+          - os: ubuntu-latest
+            compiler: clang
+            configuration: Release
+          - os: ubuntu-latest
+            compiler: clang
+            configuration: Debug
+            sanitizers: true
+          - os: macos-latest
+            compiler: clang
+            configuration: Release
+          - os: windows-latest
+            compiler: msvc
+            configuration: Release
+    runs-on: ${{ matrix.os }}
+    env:
+      COMPILER_FAMILY: ${{ matrix.compiler }}
+      CONFIGURATION: ${{ matrix.configuration }}
+      SANITIZERS: ${{ matrix.sanitizers || false }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned Eigen headers
+        shell: bash
+        run: |
+          echo "cmeel-eigen==3.4.1 --hash=sha256:0ccd7b73fe8a72e2729784253c982e75d1790e0a8c71f302eb5a1fb1dd3a8a90" > "$RUNNER_TEMP/eigen-requirement.txt"
+          python -m pip install --only-binary=:all: --no-deps --require-hashes \
+            --target "$RUNNER_TEMP/eigen-package" -r "$RUNNER_TEMP/eigen-requirement.txt"
+          eigen_dir="$RUNNER_TEMP/eigen-package/cmeel.prefix/share/eigen3/cmake"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            eigen_dir="$(cygpath -m "$eigen_dir")"
+          fi
+          echo "CONTROL_LIBRARY_EIGEN_DIR=$eigen_dir" >> "$GITHUB_ENV"
+      - name: Configure
+        shell: bash
+        run: |
+          args=(-S . -B build "-DCMAKE_BUILD_TYPE=$CONFIGURATION"
+                -DCONTROLLIBRARY_BUILD_EXAMPLES=ON -DBUILD_TESTING=ON "-DEigen3_DIR=$CONTROL_LIBRARY_EIGEN_DIR")
+          if [[ "$COMPILER_FAMILY" == clang ]]; then
+            args+=(-DCMAKE_CXX_COMPILER=clang++)
+          fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            args+=(-A x64)
+          fi
+          if [[ "$SANITIZERS" == true ]]; then
+            args+=("-DCMAKE_CXX_FLAGS_DEBUG=-O1 -g1 -fno-omit-frame-pointer -fsanitize=address,undefined")
+          fi
+          cmake "${args[@]}"
+      - name: Build
+        run: cmake --build build --config ${{ matrix.configuration }} --parallel
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.configuration }} --output-on-failure --no-tests=error
+      - name: Verify the relocated installation
+        if: matrix.configuration == 'Release'
+        shell: bash
+        run: |
+          initial_prefix="$RUNNER_TEMP/controllibrary-install"
+          relocated_prefix="$RUNNER_TEMP/controllibrary-relocated"
+          cmake --install build --config Release --prefix "$initial_prefix"
+          mv "$initial_prefix" "$relocated_prefix"
+          test ! -e "$initial_prefix"
+
+          mkdir -p "$RUNNER_TEMP/consumer"
+          cat > "$RUNNER_TEMP/consumer/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.20)
+          project(ControlLibraryConsumer LANGUAGES CXX)
+          find_package(ControlLibrary CONFIG REQUIRED)
+          enable_testing()
+          foreach(example IN ITEMS pendulum identification inverse_kinematics nonlinear_trajectory robot_drive thermal_identification joint_nonlinear_mpc explicit_and_tube_mpc thermal_experiment thermal_reduction_smoothing)
+              add_executable(consumer_${example} "${ControlLibrary_EXAMPLE_DIR}/${example}.cpp")
+              target_link_libraries(consumer_${example} PRIVATE ControlLibrary::ControlLibrary)
+              add_test(NAME installed_${example} COMMAND consumer_${example})
+          endforeach()
+          EOF
+
+          args=(-S "$RUNNER_TEMP/consumer" -B "$RUNNER_TEMP/consumer-build"
+                "-DCMAKE_PREFIX_PATH=$relocated_prefix" "-DEigen3_DIR=$CONTROL_LIBRARY_EIGEN_DIR" -DCMAKE_BUILD_TYPE=Release)
+          if [[ "$COMPILER_FAMILY" == clang ]]; then
+            args+=(-DCMAKE_CXX_COMPILER=clang++)
+          fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            args+=(-A x64)
+          fi
+          cmake "${args[@]}"
+          cmake --build "$RUNNER_TEMP/consumer-build" --config Release --parallel
+          ctest --test-dir "$RUNNER_TEMP/consumer-build" -C Release --output-on-failure --no-tests=error
+      - name: Package source and binary
+        if: matrix.configuration == 'Release'
+        shell: bash
+        run: |
+          cpack --config build/CPackConfig.cmake -C Release -G ZIP -B build/dist
+          cpack --config build/CPackSourceConfig.cmake -G ZIP -B build/dist
+      - uses: actions/upload-artifact@v4
+        if: matrix.configuration == 'Release'
+        with:
+          name: controllibrary-${{ matrix.os }}-${{ matrix.compiler }}
+          path: build/dist/*.zip
+          if-no-files-found: error

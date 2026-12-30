@@ -1,5 +1,7 @@
 #include <control_library/semidefinite_program.hpp>
 
+#include "quadratic_cost_accumulator.hpp"
+
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
 #include <Eigen/SVD>
@@ -7,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace control_library {
 namespace {
@@ -27,18 +30,129 @@ Factor factor_positive(const Matrix& value) {
         throw std::runtime_error("LMI block is not strictly positive definite");
     // Only the factor diagonal is needed; do not materialize L twice per trial.
     const auto diagonal = result.llt.matrixLLT().diagonal();
-    if (!(diagonal.array() > 0.0).all())
-        throw std::runtime_error("LMI block is not strictly positive definite");
+    // A mathematically zero Schur pivot can round slightly upward. Compare
+    // each pivot against its own coordinate scale, not the largest diagonal:
+    // changing the physical units of one signal must not by itself reject it.
+    const double pivot_guard =
+        std::sqrt(static_cast<double>(value.rows()) * std::numeric_limits<double>::epsilon());
+    for (Eigen::Index i = 0; i < value.rows(); ++i) {
+        const double reference = std::sqrt(value(i, i) / result.scale);
+        if (!(diagonal(i) > pivot_guard * reference))
+            throw std::runtime_error("LMI block is not numerically strictly positive definite");
+    }
     result.log_determinant =
         value.rows() * std::log(result.scale) + 2.0 * diagonal.array().log().sum();
     return result;
 }
 
-Matrix evaluate(const SemidefiniteBlock& block, const Vector& x) {
-    Matrix f = block.constant;
-    for (Eigen::Index j = 0; j < x.size(); ++j)
-        f.noalias() += x(j) * block.coefficients[static_cast<std::size_t>(j)];
-    return f;
+struct BlockPlan {
+    bool gram{};
+    bool symmetric{};
+    double constant_peak{};
+    Vector coefficient_peaks;
+    Matrix cell_peak; // zero means no variable coefficient in the cell
+    Eigen::Index scalar_term{-2}; // >=0: single variable, -1: constant, -2: general
+};
+
+struct AffineScreen {
+    double factor{},floor{},peak{};
+    explicit AffineScreen(const Vector& x) {
+        const double count = static_cast<double>(x.size())+1.0;
+        // The roundoff bound covers sign uncertainty. A wider cancellation
+        // routing guard also retains useful relative accuracy of tiny slacks.
+        // Neither changes the strict positive-definiteness tolerance.
+        factor = std::max(0x1p-24,8.0*std::numeric_limits<double>::epsilon()*count);
+        floor = 8.0*count*std::numeric_limits<double>::denorm_min();
+        peak = x.cwiseAbs().maxCoeff();
+    }
+    double cutoff(double mass) const { return factor*mass+floor; }
+};
+
+// Reconstruct a risky cell from exact represented binary affine terms.
+// A nonzero unrepresentable subnormal is unresolved, not a strict zero.
+bool replay_affine_cell(const SemidefiniteBlock& block,const Vector& x,
+                        Eigen::Index i,Eigen::Index j,double& value) {
+    using Sum = detail::QuadraticCostAccumulator;
+    Sum sum;
+    const auto one = Sum::split(1.0);
+    const double constant = block.constant(i,j);
+    if (constant != 0.0) sum.add(Sum::split(constant),one,1.0,false);
+    for (Eigen::Index k=0;k<x.size();++k) {
+        const double coefficient=block.coefficients[static_cast<std::size_t>(k)](i,j);
+        if (coefficient!=0.0&&x(k)!=0.0)
+            sum.add(Sum::split(coefficient),Sum::split(x(k)),1.0,false);
+    }
+    Sum residual=sum;
+    value=sum.finish();
+    if (!std::isfinite(value)) return false;
+    if (std::abs(value)<std::numeric_limits<double>::min()) {
+        if (value!=0.0) residual.add(Sum::split(value),one,-1.0,false);
+        if (residual.finish_scaled().fraction!=0.0) return false;
+    }
+    return true;
+}
+
+bool evaluate(const SemidefiniteBlock& block,const BlockPlan& plan,const Vector& x,
+              const AffineScreen& screen,Matrix& f) {
+    if (plan.scalar_term>=-1) {
+        f=block.constant;
+        if (plan.scalar_term<0) return true;
+        const Eigen::Index k=plan.scalar_term;
+        const double a=block.coefficients[static_cast<std::size_t>(k)](0,0);
+        const double product=x(k)*a;
+        const double ordinary=block.constant(0,0)+product;
+        const double bound=std::abs(block.constant(0,0))+std::abs(product);
+        f(0,0)=ordinary;
+        if (std::isfinite(ordinary)&&std::abs(ordinary)>screen.cutoff(bound)) return true;
+        // A single affine term has an exact fused product/sum. Subnormal
+        // results still need the exact residual check used for general cells.
+        const double corrected=std::fma(x(k),a,block.constant(0,0));
+        if (!std::isfinite(corrected)) return false;
+        if (std::abs(corrected)>=std::numeric_limits<double>::min()) {
+            f(0,0)=corrected;
+            return true;
+        }
+        if(a==0.0||x(k)==0.0) {f(0,0)=block.constant(0,0);return true;}
+        return replay_affine_cell(block,x,0,0,f(0,0));
+    }
+    f=block.constant;
+    for (Eigen::Index k=0;k<x.size();++k)
+        f.noalias() += x(k)*block.coefficients[static_cast<std::size_t>(k)];
+
+    // Keep ordinary vectorized affine assembly. The absolute-product bound
+    // screens cancellation and underflow before Cholesky, not after a
+    // rounded infeasible matrix has reached the barrier.
+    const double mass=plan.constant_peak+x.cwiseAbs().dot(plan.coefficient_peaks);
+    const double cutoff=screen.cutoff(mass);
+    if (std::isfinite(cutoff)&&f.cwiseAbs().minCoeff()>cutoff&&f.allFinite())
+        return true;
+    for (Eigen::Index j=0;j<f.cols();++j)
+        for (Eigen::Index i=plan.symmetric?j:0;i<f.rows();++i) {
+            const double magnitude=std::abs(f(i,j));
+            if (std::isfinite(magnitude)&&magnitude>cutoff) continue;
+            const double coefficient_peak=plan.cell_peak(i,j);
+            if (coefficient_peak==0.0) continue; // structurally constant, no rounding
+            // A cheap cellwise bound excludes an unrelated large coefficient
+            // before scanning its actual nonzero products.
+            const double bound=std::abs(block.constant(i,j))+
+                (coefficient_peak*screen.peak)*double(x.size());
+            if (std::isfinite(magnitude)&&magnitude>screen.cutoff(bound)) continue;
+            double local=std::abs(block.constant(i,j));
+            bool active=false;
+            for (Eigen::Index k=0;k<x.size();++k) {
+                const double coefficient=block.coefficients[static_cast<std::size_t>(k)](i,j);
+                if (coefficient!=0.0&&x(k)!=0.0) {
+                    active=true;
+                    local+=std::abs(coefficient)*std::abs(x(k));
+                }
+            }
+            if (!std::isfinite(magnitude)||
+                (active&&(!std::isfinite(local)||magnitude<=screen.cutoff(local)))) {
+                if (!replay_affine_cell(block,x,i,j,f(i,j)))return false;
+                if (plan.symmetric&&i!=j)f(j,i)=f(i,j);
+            }
+        }
+    return f.allFinite();
 }
 
 struct BarrierEval {
@@ -109,7 +223,9 @@ bool accumulate_gram_derivatives(const SemidefiniteBlock& block, const Factor& f
 }
 
 bool evaluate_barrier(const SemidefiniteProgram& p, const Vector& x, double t, BarrierEval& out,
-                      const std::vector<bool>& gram_blocks, bool derivatives) {
+                      const std::vector<BlockPlan>& plans, bool derivatives) {
+    if (!x.allFinite()) return false;
+    const AffineScreen screen(x);
     const Eigen::Index n = x.size();
     out.value = t * p.objective.dot(x);
     if (derivatives) {
@@ -119,10 +235,11 @@ bool evaluate_barrier(const SemidefiniteProgram& p, const Vector& x, double t, B
     try {
         for (std::size_t i = 0; i < p.blocks.size(); ++i) {
             const auto& block = p.blocks[i];
-            const Matrix f = evaluate(block, x);
+            Matrix f;
+            if (!evaluate(block,plans[i],x,screen,f)) return false;
             const Factor factor = factor_positive(f);
             out.value -= factor.log_determinant;
-            if (derivatives && (!gram_blocks[i] || !accumulate_gram_derivatives(block, factor, out))) {
+            if (derivatives && (!plans[i].gram || !accumulate_gram_derivatives(block, factor, out))) {
                 accumulate_trace_derivatives(block, factor, out);
             }
         }
@@ -138,7 +255,7 @@ bool evaluate_barrier(const SemidefiniteProgram& p, const Vector& x, double t, B
            (!derivatives || (out.gradient.allFinite() && out.hessian.allFinite()));
 }
 
-std::vector<bool> validate(const SemidefiniteProgram& p, const Vector& initial,
+std::vector<BlockPlan> validate(const SemidefiniteProgram& p, const Vector& initial,
                            const SemidefiniteProgramOptions& o) {
     const Eigen::Index n = p.objective.size();
     if (n < 1 || !p.objective.allFinite() || initial.size() != n || !initial.allFinite() ||
@@ -151,8 +268,8 @@ std::vector<bool> validate(const SemidefiniteProgram& p, const Vector& initial,
         !(o.newton_decrement_tolerance > 0) || !std::isfinite(o.newton_decrement_tolerance) ||
         o.max_newton_iterations < 1 || o.max_outer_iterations < 1)
         throw std::invalid_argument("Invalid SDP solver options");
-    std::vector<bool> gram_blocks;
-    gram_blocks.reserve(p.blocks.size());
+    std::vector<BlockPlan> plans;
+    plans.reserve(p.blocks.size());
     for (const auto& block : p.blocks) {
         const Eigen::Index m = block.constant.rows();
         if (m < 1 || block.constant.cols() != m || !block.constant.allFinite() ||
@@ -161,7 +278,14 @@ std::vector<bool> validate(const SemidefiniteProgram& p, const Vector& initial,
         const double scale = std::max(1.0, block.constant.cwiseAbs().maxCoeff());
         if (((block.constant - block.constant.transpose()) / scale).cwiseAbs().maxCoeff() > 1e-12)
             throw std::invalid_argument("LMI matrices must be symmetric");
-        bool use_gram = n >= 8 && m >= 4;
+        BlockPlan plan;
+        plan.gram=n>=8&&m>=4;
+        plan.symmetric=(block.constant.array()==block.constant.transpose().array()).all();
+        plan.constant_peak=block.constant.cwiseAbs().maxCoeff();
+        plan.coefficient_peaks.resize(n);
+        plan.cell_peak=Matrix::Zero(m,m);
+        Eigen::Index j=0;
+        if (m==1) plan.scalar_term=-1;
         for (const auto& a : block.coefficients) {
             if (a.rows() != m || a.cols() != m || !a.allFinite() ||
                 ((a - a.transpose()) / std::max(1.0, a.cwiseAbs().maxCoeff()))
@@ -169,20 +293,30 @@ std::vector<bool> validate(const SemidefiniteProgram& p, const Vector& initial,
                         .maxCoeff() > 1e-12)
                 throw std::invalid_argument(
                     "LMI coefficient matrices must be finite, symmetric and dimensionally valid");
-            use_gram = use_gram && (a.array() == a.transpose().array()).all();
+            const bool symmetric=(a.array()==a.transpose().array()).all();
+            plan.gram=plan.gram&&symmetric;
+            plan.symmetric=plan.symmetric&&symmetric;
+            const double peak=a.cwiseAbs().maxCoeff();
+            if (plan.scalar_term>=-1&&peak!=0.0)
+                plan.scalar_term=plan.scalar_term<0?j:-2;
+            plan.coefficient_peaks(j++)=peak;
+            plan.cell_peak=plan.cell_peak.cwiseMax(a.cwiseAbs());
         }
-        gram_blocks.push_back(use_gram);
+        plans.push_back(std::move(plan));
     }
-    for (const auto& block : p.blocks) {
-        const Matrix f = evaluate(block, initial);
+    const AffineScreen screen(initial);
+    for (std::size_t i=0;i<p.blocks.size();++i) {
         try {
+            Matrix f;
+            if (!evaluate(p.blocks[i],plans[i],initial,screen,f))
+                throw std::runtime_error("LMI affine value is numerically unresolved");
             (void)factor_positive(f);
         } catch (...) {
             throw std::invalid_argument(
                 "strict_initial must make every LMI block positive definite");
         }
     }
-    return gram_blocks;
+    return plans;
 }
 
 } // namespace
@@ -190,7 +324,7 @@ std::vector<bool> validate(const SemidefiniteProgram& p, const Vector& initial,
 SemidefiniteProgramResult solve_semidefinite_program(const SemidefiniteProgram& problem,
                                                      const Vector& strict_initial,
                                                      const SemidefiniteProgramOptions& options) {
-    const auto gram_blocks = validate(problem, strict_initial, options);
+    const auto plans = validate(problem, strict_initial, options);
     SemidefiniteProgramResult result;
     result.solution = strict_initial;
     Eigen::Index barrier_degree = 0;
@@ -207,7 +341,7 @@ SemidefiniteProgramResult solve_semidefinite_program(const SemidefiniteProgram& 
         for (int inner = 0;; ++inner) {
             result.centrality_residual = std::numeric_limits<double>::infinity();
             BarrierEval current;
-            if (!evaluate_barrier(problem, result.solution, t, current, gram_blocks, true)) {
+            if (!evaluate_barrier(problem, result.solution, t, current, plans, true)) {
                 result.status = NumericalStatus::numerical_failure;
                 result.message = "Barrier evaluation failed at a non-interior iterate";
                 break;
@@ -262,19 +396,22 @@ SemidefiniteProgramResult solve_semidefinite_program(const SemidefiniteProgram& 
                 break;
             }
             result.centrality_residual = std::sqrt(decrement_squared);
-            if (inner == options.max_newton_iterations)
-                break;
-            ++total_iterations;
+            // The final allowed update may be the first centered point. Its
+            // diagnostic is already available; do not charge an extra iteration.
+            if (inner < options.max_newton_iterations)
+                ++total_iterations;
             if (0.5 * decrement_squared <= options.newton_decrement_tolerance) {
                 centered = true;
                 break;
             }
+            if (inner == options.max_newton_iterations)
+                break;
             double alpha = 1.0;
             bool accepted = false;
             for (int backtrack = 0; backtrack < 80; ++backtrack) {
                 const Vector candidate = result.solution + alpha * step;
                 BarrierEval trial;
-                if (evaluate_barrier(problem, candidate, t, trial, gram_blocks, false) &&
+                if (evaluate_barrier(problem, candidate, t, trial, plans, false) &&
                     trial.value <= current.value + 0.01 * alpha * current.gradient.dot(step)) {
                     result.solution = candidate;
                     accepted = true;
@@ -314,9 +451,16 @@ SemidefiniteProgramResult solve_semidefinite_program(const SemidefiniteProgram& 
     result.iterations = total_iterations;
     result.objective = problem.objective.dot(result.solution);
     result.minimum_eigenvalue = std::numeric_limits<double>::infinity();
-    for (const auto& block : problem.blocks) {
-        const Eigen::SelfAdjointEigenSolver<Matrix> eig(evaluate(block, result.solution),
-                                                        Eigen::EigenvaluesOnly);
+    const AffineScreen final_screen(result.solution);
+    for (std::size_t i=0;i<problem.blocks.size();++i) {
+        Matrix f;
+        if (!result.solution.allFinite()||!evaluate(problem.blocks[i],plans[i],result.solution,final_screen,f)) {
+            result.status=NumericalStatus::numerical_failure;
+            result.minimum_eigenvalue=std::numeric_limits<double>::quiet_NaN();
+            result.message="Final LMI affine value could not be resolved";
+            return result;
+        }
+        const Eigen::SelfAdjointEigenSolver<Matrix> eig(f,Eigen::EigenvaluesOnly);
         if (eig.info() != Eigen::Success || !eig.eigenvalues().allFinite()) {
             result.status = NumericalStatus::numerical_failure;
             result.message = "Final LMI margin could not be evaluated";
@@ -325,7 +469,10 @@ SemidefiniteProgramResult solve_semidefinite_program(const SemidefiniteProgram& 
         result.minimum_eigenvalue =
             std::min(result.minimum_eigenvalue, eig.eigenvalues().minCoeff());
     }
-    if (result.complete())
+    if (result.complete() && !(result.minimum_eigenvalue>0.0)) {
+        result.status=NumericalStatus::numerical_failure;
+        result.message="Final LMI margin is not strictly positive";
+    } else if (result.complete())
         result.message = "Converged to the requested log-det barrier gap";
     return result;
 }

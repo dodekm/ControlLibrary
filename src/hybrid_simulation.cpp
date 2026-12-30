@@ -25,7 +25,8 @@ bool valid_state(const Vector& x, Eigen::Index dimension) {
 std::optional<std::size_t> zero_guard(const HybridMode& mode, double t, const Vector& x,
                                       double tolerance, double integration_direction,
                                       bool respect_direction) {
-    std::optional<Vector> probe_flow;
+    std::optional<Vector> probe_state;
+    double probe_time = t;
     for (std::size_t i = 0; i < mode.guards.size(); ++i) {
         const auto& guard = mode.guards[i];
         const double value = guard.value(t, x);
@@ -34,21 +35,44 @@ std::optional<std::size_t> zero_guard(const HybridMode& mode, double t, const Ve
         if (std::abs(value) > tolerance)
             continue;
         if (respect_direction && guard.direction != ODEEventDirection::any) {
-            if (!probe_flow) {
-                probe_flow = mode.dynamics(t, x);
-                if (!valid_state(*probe_flow, x.size()))
+            if (!probe_state) {
+                const Vector flow = mode.dynamics(t, x);
+                if (!valid_state(flow, x.size()))
                     throw std::runtime_error("Mode dynamics returned an invalid state derivative");
+                // The probe is local in elapsed time, not proportional to the
+                // absolute clock origin. Epoch-valued times otherwise produce
+                // probes seconds or years away and can reverse a curved guard's
+                // local crossing sign. If the nominal step is absorbed, advance
+                // by one representable time in the requested direction.
+                const double nominal = std::sqrt(std::numeric_limits<double>::epsilon());
+                probe_time = t + integration_direction * nominal;
+                if (probe_time == t)
+                    probe_time = std::nextafter(t, std::copysign(
+                        std::numeric_limits<double>::infinity(), integration_direction));
+                if (!std::isfinite(probe_time))
+                    throw std::runtime_error("Directed guard probe is outside the finite range");
+                const double elapsed = probe_time - t;
+                // Every directed guard at this same surface observes the same
+                // flow probe. Compute and allocate the perturbation only once.
+                probe_state.emplace(x + elapsed * flow);
+                if (!probe_state->allFinite()) {
+                    // A product can overflow before cancellation with x even
+                    // if the exact linearized probe state is representable.
+                    for (Eigen::Index k = 0; k < x.size(); ++k)
+                        (*probe_state)(k) = std::fma(elapsed, flow(k), x(k));
+                    if (!probe_state->allFinite())
+                        throw std::runtime_error("Directed guard probe is outside the finite range");
+                }
             }
-            const double dt =
-                std::sqrt(std::numeric_limits<double>::epsilon()) * std::max(1.0, std::abs(t));
-            const Vector probe_state = x + integration_direction * dt * *probe_flow;
-            const double probe_value = guard.value(t + integration_direction * dt, probe_state);
+            const double probe_value = guard.value(probe_time, *probe_state);
             if (!std::isfinite(probe_value))
                 throw std::runtime_error("Guard returned a nonfinite probe value");
             const double oriented_change = integration_direction * (probe_value - value);
-            if (guard.direction == ODEEventDirection::rising && oriented_change < 0.0)
+            // A flat or unresolved probe is not evidence of a directed crossing.
+            // Otherwise a stationary surface can trigger an artificial reset chain.
+            if (guard.direction == ODEEventDirection::rising && oriented_change <= 0.0)
                 continue;
-            if (guard.direction == ODEEventDirection::falling && oriented_change > 0.0)
+            if (guard.direction == ODEEventDirection::falling && oriented_change >= 0.0)
                 continue;
         }
         return i; // stable lowest-index tie break

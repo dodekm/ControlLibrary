@@ -1,5 +1,6 @@
 #include <control_library/differentiation.hpp>
 
+#include "differentiation_internal.hpp"
 #include "finite_difference_internal.hpp"
 #include <algorithm>
 #include <cmath>
@@ -17,10 +18,8 @@ void check_value_jacobian(const ValueJacobian& result, Eigen::Index n) {
     }
 }
 
-} // namespace
-
-ValueJacobian evaluate_central_jacobian(const VectorMap& function, const Vector& point,
-                                        const DifferentiationOptions& options) {
+void validate_difference_arguments(const VectorMap& function, const Vector& point,
+                                   const DifferentiationOptions& options) {
     if (!function || !point.allFinite() || !std::isfinite(options.relative_step) ||
         options.relative_step <= 0 ||
         (options.scales.size() &&
@@ -28,7 +27,10 @@ ValueJacobian evaluate_central_jacobian(const VectorMap& function, const Vector&
           (options.scales.array() <= 0).any()))) {
         throw std::invalid_argument("Invalid finite-difference argument or scaling");
     }
-    Vector value = function(point);
+}
+
+Matrix central_columns(const VectorMap& function, const Vector& point, const Vector& value,
+                       const DifferentiationOptions& options) {
     if (!value.allFinite()) {
         throw NonfiniteEvaluation("Nonfinite function value at the differentiation point");
     }
@@ -50,11 +52,29 @@ ValueJacobian evaluate_central_jacobian(const VectorMap& function, const Vector&
         if (!left.allFinite() || !right.allFinite()) {
             throw NonfiniteEvaluation("Finite differences encountered nonfinite values");
         }
-        detail::difference_column(jacobian.col(j), right, left, interval);
+        detail::difference_column_at_center(jacobian.col(j), right, left, value,
+                                            point(j), interval);
     }
-    ValueJacobian result{std::move(value), std::move(jacobian)};
-    check_value_jacobian(result, point.size());
-    return result;
+    if (!jacobian.allFinite()) {
+        throw NonfiniteEvaluation("Nonfinite function value or Jacobian");
+    }
+    return jacobian;
+}
+
+} // namespace
+
+Matrix detail::central_jacobian_at_known_value(const VectorMap& function, const Vector& point,
+                                               const Vector& value, const DifferentiationOptions& options) {
+    validate_difference_arguments(function, point, options);
+    return central_columns(function, point, value, options);
+}
+
+ValueJacobian evaluate_central_jacobian(const VectorMap& function, const Vector& point,
+                                        const DifferentiationOptions& options) {
+    validate_difference_arguments(function, point, options);
+    Vector value = function(point);
+    Matrix jacobian = central_columns(function, point, value, options);
+    return {std::move(value), std::move(jacobian)};
 }
 
 ValueJacobian evaluate_jacobian(const DifferentiableVectorMap& function, const Vector& point,

@@ -7,6 +7,7 @@
 #include <control_library/quadratic_program.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -99,7 +100,9 @@ struct ParametricQuadraticRegion {
 struct ParametricQuadraticEvaluation {
     /// Unique minimizing decision on success. Empty when a region has not been verified.
     Vector primal;
-    /// Multipliers in original row order. Degenerate boundaries can admit several multiplier
+    /// Nonnegative multipliers in original row order on success. A candidate dual is
+    /// projected onto the upper-bound cone before verifying componentwise stationarity.
+    /// Degenerate boundaries can admit several multiplier
     /// vectors.
     Vector multipliers;
     /// Success, an infeasible parameter, incomplete enumeration, or a numerical limitation.
@@ -159,12 +162,20 @@ class ExplicitParametricQuadraticProgram {
         Eigen::Index row;
     };
 
+    friend class ExplicitLinearMpc;
+    // A wrapper may add original-coordinate feasibility checks before an
+    // otherwise valid region is selected. The ordinary QP query has no filter.
+    using CandidateVerifier = std::function<NumericalStatus(const Vector&)>;
+    ParametricQuadraticEvaluation evaluate_with_verifier(const Vector& parameter,
+                                                         const CandidateVerifier& verifier) const;
+
     void prepare_axis_screen();
     ParametricQuadraticEvaluation evaluate_recovered(const Vector& linear,
-                                                     const Vector& bounds) const;
+                                                     const Vector& bounds,
+                                                     const CandidateVerifier& verifier) const;
     NumericalStatus verify_candidate(const ParametricQuadraticRegion& region, const Vector& linear,
                                      const Vector& bounds, const Vector& primal,
-                                     const Vector& multipliers) const;
+                                     Vector& multipliers) const;
 
     ParametricQuadraticProgram problem_;
     ParametricQuadraticProgramOptions options_;

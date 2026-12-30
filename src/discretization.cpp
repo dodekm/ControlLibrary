@@ -2,11 +2,13 @@
 
 #include "discretization_internal.hpp"
 #include "positive_semidefinite.hpp"
+#include "quadratic_cost_accumulator.hpp"
 
 #include <Eigen/Cholesky>
 #include <unsupported/Eigen/MatrixFunctions>
 
 #include <cmath>
+#include <vector>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -132,6 +134,41 @@ bool supports_short_series(const Matrix& weight) {
     return Eigen::LLT<Matrix>(shifted).info() == Eigen::Success;
 }
 
+// Connected components of the undirected union of the dynamics and weight
+// sparsity patterns. A component may contain non-adjacent state/input indices.
+// Both matrices are simultaneously block diagonal up to the same permutation.
+// Return an empty vector for one connected component (the common dense case).
+std::vector<std::vector<Eigen::Index>> independent_blocks(const Matrix& dynamics,
+                                                          const Matrix& weight) {
+    const Eigen::Index n = dynamics.rows();
+    std::vector<std::vector<Eigen::Index>> blocks;
+    std::vector<bool> visited(n, false);
+    Eigen::Index remaining = n;
+    for (Eigen::Index i = 0; i < n; ++i) {
+        if (visited[i])
+            continue;
+        auto& block = blocks.emplace_back();
+        block.push_back(i);
+        visited[i] = true;
+        --remaining;
+        for (std::size_t next = 0; next < block.size() && remaining; ++next) {
+            const auto row = block[next];
+            for (Eigen::Index col = 0; col < n; ++col) {
+                if (!visited[col] &&
+                    (dynamics(row, col) != 0.0 || dynamics(col, row) != 0.0 ||
+                     weight(row, col) != 0.0 || weight(col, row) != 0.0)) {
+                    block.push_back(col);
+                    visited[col] = true;
+                    --remaining;
+                }
+            }
+        }
+        if (block.size() == static_cast<std::size_t>(n))
+            return {};
+    }
+    return blocks;
+}
+
 // Evaluate the integral on a short dimensionless interval, then double the
 // interval with the semigroup law. This avoids exponentiating a long interval
 // of the artificial unstable block -F^T in Van Loan's formulation.
@@ -151,6 +188,38 @@ Matrix exponential_integral(const Matrix& dynamics, const Matrix& weight, const 
         }
         return diagonal_integral(dynamics, weight, sample_time, weight_name);
     }
+    // Independent blocks need not share the fastest time constant or largest
+    // covariance scale. Otherwise overscaling can round a slow transition to
+    // the identity before squaring it, or erase small disconnected weights.
+    // Split only at structural zeros: no small nonzero coupling is discarded.
+    if (!transition_out && weight.isZero(0.0))
+        return Matrix::Zero(n, n);
+    if (const auto blocks = independent_blocks(dynamics, weight); !blocks.empty()) {
+        Matrix integral = Matrix::Zero(n, n);
+        if (transition_out)
+            transition_out->setZero(n, n);
+        for (const auto& indices : blocks) {
+            const auto size = static_cast<Eigen::Index>(indices.size());
+            Matrix block_dynamics(size, size), block_weight(size, size), block_transition;
+            for (Eigen::Index j = 0; j < size; ++j) {
+                for (Eigen::Index i = 0; i < size; ++i) {
+                    block_dynamics(i, j) = dynamics(indices[i], indices[j]);
+                    block_weight(i, j) = weight(indices[i], indices[j]);
+                }
+            }
+            const Matrix block_integral =
+                exponential_integral(block_dynamics, block_weight, weight_name, sample_time,
+                                     transition_out ? &block_transition : nullptr);
+            for (Eigen::Index j = 0; j < size; ++j) {
+                for (Eigen::Index i = 0; i < size; ++i) {
+                    integral(indices[i], indices[j]) = block_integral(i, j);
+                    if (transition_out)
+                        (*transition_out)(indices[i], indices[j]) = block_transition(i, j);
+                }
+            }
+        }
+        return integral;
+    }
     const double weight_scale = detail::validate_positive_semidefinite(weight, weight_name);
     if (weight_scale == 0) {
         if (transition_out) {
@@ -160,6 +229,61 @@ Matrix exponential_integral(const Matrix& dynamics, const Matrix& weight, const 
             }
         }
         return Matrix::Zero(n, n);
+    }
+    // The integral is linear in W. A single global divisor can erase
+    // diagonally independent noise or cost channels even when *dynamics*
+    // connect them. Split a very wide diagonal, nonnegative weight into
+    // disjoint exponent bands; each component remains PSD, and its own
+    // ordinary integral retains its physical scale. Do not separate the
+    // entries of a correlated weight, which would generally break PSD.
+    constexpr int band_width = 512;
+    const double band_floor = std::scalbn(weight_scale, -band_width);
+    if (band_floor > 0. &&
+        ((weight.diagonal().array() > 0.) &&
+         (weight.diagonal().array() < band_floor)).any() && weight.isDiagonal(0.0)) {
+        const int largest_exponent = std::ilogb(weight_scale);
+        constexpr int maximum_bands =
+            1 + (std::numeric_limits<double>::max_exponent -
+                 std::numeric_limits<double>::min_exponent +
+                 std::numeric_limits<double>::digits) / band_width;
+        std::vector<std::vector<Eigen::Index>> bands(static_cast<std::size_t>(maximum_bands));
+        for (Eigen::Index i = 0; i < n; ++i) {
+            if (weight(i,i) != 0.0) {
+                const int band = (largest_exponent - std::ilogb(weight(i,i))) / band_width;
+                bands[static_cast<std::size_t>(band)].push_back(i);
+            }
+        }
+        std::vector<Matrix> contributions;
+        Matrix group_weight = Matrix::Zero(n,n), group_transition;
+        for (const auto& band : bands) {
+            if (band.empty()) continue;
+            group_weight.diagonal().setZero();
+            for (Eigen::Index i : band) group_weight(i,i) = weight(i,i);
+            // Within one band no nonzero weights can meet the dispatch
+            // condition above again. All groups have the same dynamics;
+            // compute the requested transition only once.
+            contributions.push_back(exponential_integral(dynamics, group_weight, weight_name,
+                sample_time, transition_out && contributions.empty() ? &group_transition : nullptr));
+        }
+        Matrix result(n,n);
+        using Sum = detail::QuadraticCostAccumulator;
+        const auto one = Sum::split(1.);
+        for (Eigen::Index j = 0; j < n; ++j) {
+            for (Eigen::Index i = 0; i <= j; ++i) {
+                // A signed off-diagonal may cancel between components.
+                // Sum the already restored binary64 physical contributions
+                // without losing a small band behind a large one.
+                Sum sum;
+                for (const auto& group : contributions)
+                    if (group(i,j) != 0.0)
+                        sum.add(Sum::split(group(i,j)), one, 1., false);
+                result(i,j) = result(j,i) = sum.finish();
+            }
+        }
+        if (!result.allFinite())
+            throw std::overflow_error("Discretization integral is nonfinite after rescaling");
+        if (transition_out) *transition_out = std::move(group_transition);
+        return result;
     }
     const Matrix normalized_weight = weight / weight_scale;
     const Matrix symmetric_weight = 0.5 * normalized_weight + 0.5 * normalized_weight.transpose();

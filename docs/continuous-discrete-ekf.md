@@ -4,6 +4,8 @@ The filter propagates a continuous estimate and applies corrections at explicit 
 
 Call predict_to with a held input or a time-dependent input function. When a measurement arrives, call correct at that timestamp. The nonlinear measurement Jacobian is obtained from the same model map as its value. Correction returns the innovation, its covariance, the normalized innovation squared, and the Gaussian log-likelihood. The factorization used to correct the estimate is reused for the diagnostics. Inputs, parameters and measurement residuals should be expressed in the model's declared units. Angles should use a locally continuous representation over the filtering range.
 
+For exactly independent scalar channels (diagonal prior covariance, square measurement Jacobian and measurement covariance), correction uses range-aware scalar updates; the coupled path and transactional diagnostic contract are unchanged. See [independent Kalman correction](optimal-estimation.md#independent-linear-and-extended-kalman-correction).
+
 The mean and covariance are committed together after a complete, valid prediction. A solver stop before the requested timestamp and a failed covariance check retain the previous estimate. This is a local first-order filter. Integration tolerances control the numerical integration error under the integrator's assumptions. Assess statistical consistency under the measurement model and reported noise assumptions.
 
 The tests compare against a scalar linear filter with an exact sampled transition and process noise, including measurement feedthrough and innovation likelihood. A second test integrates a time-dependent input and checks rollback and timestamp ordering.

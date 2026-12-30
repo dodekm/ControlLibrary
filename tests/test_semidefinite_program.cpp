@@ -3,6 +3,7 @@
 #include <Eigen/LU>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 using namespace control_library;
@@ -97,9 +98,99 @@ void test_tolerated_asymmetry_uses_trace_derivatives() {
               (result.solution - expected).norm() < 1e-13,
           "An admitted asymmetric coefficient retains the original trace-based Newton step");
 }
+
+void exact_affine_interior() {
+    const auto scalar=[](double v) { return Matrix::Constant(1,1,v); };
+    const double d=0x1p-56,t=0x1p30;
+    SemidefiniteProgramOptions options;
+    options.initial_barrier_parameter=t;
+    options.max_newton_iterations=1;
+    options.max_outer_iterations=1;
+    SemidefiniteProgram infeasible;
+    infeasible.objective.resize(3);
+    infeasible.objective<<(0x1p57+0x1p53)/t,(-0x1p57+0x1p53)/t,0x1p58/t;
+    infeasible.blocks={{scalar(-d),{scalar(1.),scalar(-1.),scalar(1.)}},
+                       {scalar(-std::nextafter(1.,0.)),{scalar(1.),scalar(0.),scalar(0.)}},
+                       {scalar(-std::nextafter(1.,0.)),{scalar(0.),scalar(1.),scalar(0.)}},
+                       {scalar(0.),{scalar(0.),scalar(0.),scalar(1.)}}};
+    Vector x(3);x<<1.,1.,d/2.;
+    const auto rejects=[&](const SemidefiniteProgram& p,const Vector& q) {
+        try {(void)solve_semidefinite_program(p,q,options);}
+        catch(const std::invalid_argument&) {return true;}
+        return false;
+    };
+    // True first slack is -2^-57, despite the positive rounded ordered
+    // sum; the old barrier even reported centered success with gap 2^-28.
+    check(rejects(infeasible,x),"An exactly negative affine slack is not a strict SDP initial point");
+    x(2)=d;
+    check(rejects(infeasible,x),"An exactly zero affine slack is not a strict SDP initial point");
+    // A dense block must not hide a negative diagonal behind a normal scale.
+    auto matrix_infeasible=infeasible;
+    auto& block=matrix_infeasible.blocks.front();
+    block.constant=Matrix::Zero(2,2);block.constant.diagonal()<<-d,1.;
+    for(Eigen::Index j=0;j<3;++j) {
+        const double v=infeasible.blocks.front().coefficients[static_cast<std::size_t>(j)](0,0);
+        block.coefficients[static_cast<std::size_t>(j)]=Matrix::Zero(2,2);
+        block.coefficients[static_cast<std::size_t>(j)](0,0)=v;
+    }
+    x(2)=d/2.;
+    check(rejects(matrix_infeasible,x),"A large unrelated diagonal cannot hide an exactly negative affine cell");
+
+    // A genuinely symmetric off-diagonal cancellation can also hide a
+    // negative eigenvalue with both diagonals strictly positive.
+    SemidefiniteProgram off_diagonal;
+    off_diagonal.objective=Vector::Zero(2);
+    Matrix C=Matrix::Zero(2,2),A=Matrix::Zero(2,2);
+    C.diagonal().setConstant(d);C(0,1)=C(1,0)=2.*d;A(0,1)=A(1,0)=1.;
+    off_diagonal.blocks={{C,{A,-A}}};
+    check(rejects(off_diagonal,Vector::Ones(2)),
+          "Exact symmetric off-diagonal replay rejects eigenvalues -delta and 3*delta");
+    off_diagonal.blocks.front().constant(0,1)=off_diagonal.blocks.front().constant(1,0)=d/2.;
+    const auto off_ok=solve_semidefinite_program(off_diagonal,Vector::Ones(2),options);
+    check(off_ok.solution==Vector::Ones(2)&&off_ok.minimum_eigenvalue>0.&&
+          std::abs(off_ok.minimum_eigenvalue-d/2.)<=d*1e-14,
+          "Positive exact symmetric counterpart retains its physical eigenvalue margin");
+
+    // True first slack +2^-56 was rounded to zero before cancellation.
+    // The objective makes the exact barrier gradient zero at (1,1), with
+    // two independent strictly positive constraints ensuring a full Hessian.
+    SemidefiniteProgram positive;
+    positive.objective.resize(2);
+    positive.objective<<(0x1p56+0x1p53)/t,(-0x1p56+0x1p53)/t;
+    positive.blocks={{scalar(d),{scalar(1.),scalar(-1.)}},
+                     {scalar(-std::nextafter(1.,0.)),{scalar(1.),scalar(0.)}},
+                     {scalar(-std::nextafter(1.,0.)),{scalar(0.),scalar(1.)}}};
+    const Vector initial=Vector::Ones(2);
+    const auto fit=solve_semidefinite_program(positive,initial,options);
+    check(fit.complete()&&fit.solution==initial&&fit.minimum_eigenvalue==d&&
+          fit.centrality_residual==0.&&fit.barrier_gap_bound==3./t,
+          "Exact positive affine slack retains the centered strict solution and margin");
+
+    // Individual affine products overflow but the exact block is 1.
+    // The subsequent huge barrier derivatives may fail; the represented
+    // interior point and final physical slack must not be discarded.
+    const double max=std::numeric_limits<double>::max();
+    SemidefiniteProgram wide{Vector::Zero(2),{{scalar(1.),{scalar(max),scalar(-max)}}}};
+    const auto range=solve_semidefinite_program(wide,Vector::Constant(2,2.),options);
+    check(!range.complete()&&range.status==NumericalStatus::numerical_failure&&
+          range.minimum_eigenvalue==1.,
+          "Finite exact affine cancellation survives overflowing products before derivative failure");
+    SemidefiniteProgram overflow{Vector::Zero(1),{{scalar(0.),{scalar(max)}}}};
+    check(rejects(overflow,Vector::Constant(1,2.)),"Unrepresentable true affine overflow cannot certify the interior");
+    const double tiny=std::numeric_limits<double>::denorm_min();
+    SemidefiniteProgram unrepresentable{Vector::Zero(1),{{scalar(0.),{scalar(.5)}}}};
+    check(rejects(unrepresentable,Vector::Constant(1,tiny)),
+          "Unrepresentable physical half-subnormal slack is unresolved, not a strict zero");
+    SemidefiniteProgram representable{Vector::Zero(1),{{scalar(0.),{scalar(1.)}}}};
+    const auto tiny_fit=solve_semidefinite_program(representable,Vector::Constant(1,tiny),options);
+    check(!tiny_fit.complete()&&tiny_fit.minimum_eigenvalue==tiny,
+          "Exactly represented positive subnormal slack survives the affine check");
+}
+
 } // namespace
 
 int main() {
+    exact_affine_interior();
     test_mixed_scale_packed_gram();
     test_tolerated_asymmetry_uses_trace_derivatives();
     // min x subject to x >= 0 and 1-x >= 0, with exact optimum 0.
@@ -133,6 +224,24 @@ int main() {
     const double root_hessian = std::hypot(1.0 / x, 1.0 / (1.0 - x));
     near(stopped.centrality_residual, std::abs(gradient) / root_hessian, 1e-13,
          "Final Newton decrement must match the returned point");
+
+    // For min x on x>0 the Newton update is x(2-t*x). With one
+    // update, the dimensionless centering error shrinks from 2^-9 to 2^-18.
+    SemidefiniteProgram positive{Vector::Ones(1), {lower}};
+    SemidefiniteProgramOptions last_step;
+    last_step.initial_barrier_parameter = 0x1p24;
+    last_step.max_newton_iterations = 1;
+    last_step.max_outer_iterations = 1;
+    const auto at_limit = solve_semidefinite_program(
+        positive, Vector::Constant(1, (1.0 - 0x1p-9) / last_step.initial_barrier_parameter),
+        last_step);
+    check(at_limit.complete() && at_limit.iterations == 1,
+          "Centering on the final allowed update must count as convergence");
+    near(at_limit.solution(0), (1.0 - 0x1p-18) / last_step.initial_barrier_parameter, 1e-20,
+         "Do not take another step at the budget boundary");
+    near(at_limit.centrality_residual, 0x1p-18, 1e-14,
+         "Final-point decrement from the one-dimensional analytic formula");
+    near(at_limit.barrier_gap_bound, 0x1p-24, 1e-20, "Centered final gap");
 
     // A failed second barrier stage must not report the initial objective,
     // a default-zero margin, or the previous stage's centrality.
@@ -176,6 +285,36 @@ int main() {
         rejected = true;
     }
     check(rejected, "Equality-only constraint rejected without strict feasible start");
+
+    // det((10,7)*(10,7)') = 0 exactly. An LLT of the scaled constant
+    // may nevertheless return a tiny positive second pivot from roundoff.
+    for (const int exponent : {-200, 0, 200}) {
+        const double unit = std::ldexp(1.0, exponent);
+        Matrix boundary(2, 2);
+        boundary << 100.0, 70.0, 70.0, 49.0;
+        SemidefiniteProgram p{Vector::Ones(1),
+                              {lower, {unit * boundary, {Matrix::Zero(2, 2)}}}};
+        const Vector start = Vector::Constant(1, 0x1p-24);
+        SemidefiniteProgramOptions strict;
+        strict.initial_barrier_parameter = 0x1p26;
+        bool rejected_boundary = false;
+        try {
+            (void)solve_semidefinite_program(p, start, strict);
+        } catch (const std::invalid_argument&) {
+            rejected_boundary = true;
+        }
+        check(rejected_boundary, "Numerically unresolved rank-one constant is not strict");
+        p.blocks.back().constant(1, 1) += unit * 1e-6;
+        check(solve_semidefinite_program(p, start, strict).complete(),
+              "Nearby positive definite constant is admitted at every tested unit scale");
+    }
+    // A large condition number due only to diagonal units is not a boundary.
+    Matrix diagonal_units = Matrix::Zero(2, 2);
+    diagonal_units.diagonal() << 0x1p-400, 0x1p400;
+    SemidefiniteProgram units{Vector::Ones(1),
+                              {lower, {diagonal_units, {Matrix::Zero(2, 2)}}}};
+    check(solve_semidefinite_program(units, Vector::Ones(1)).complete(),
+          "Strict diagonal blocks must not be rejected by an absolute pivot floor");
 
     // Distinct decision variables with identical LMI coefficients have a singular barrier
     // Hessian. The factorization fast path must retain the SVD singularity check.

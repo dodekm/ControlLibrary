@@ -17,6 +17,10 @@ struct DiscreteGramianFactors {
 };
 
 /// @brief Compute dense Gramian factors for a strictly Schur-stable discrete system.
+/// @note Real two-state models additionally require the strict exact Jury
+/// signs of the original represented dynamics, without relaxing the numerical
+/// matrix-power decay criterion. No general interval or forward-error
+/// certificate is implied.
 /// @param model Discrete state-space system in the original coordinates.
 /// @return Reachability and observability factors.
 /// @throws std::runtime_error If stability cannot be established or the numerical calculation fails.
@@ -25,6 +29,9 @@ DiscreteGramianFactors discrete_gramian_factors(const DiscreteStateSpace& model)
 /// @brief Compute Hankel singular values of a strictly Schur-stable discrete system.
 /// @param model Discrete state-space system in the original coordinates.
 /// @return Singular values in descending order, including unresolved and zero values.
+/// @note Cancellation-sensitive or exceptional-range cross products of the computed
+/// Gramian factors are evaluated as exact signed products before rounding. This
+/// does not certify the factors or the true HSVs in ill-conditioned coordinates.
 /// @throws std::runtime_error If stability or the singular value calculation cannot be established.
 Vector discrete_hankel_singular_values(const DiscreteStateSpace& model);
 

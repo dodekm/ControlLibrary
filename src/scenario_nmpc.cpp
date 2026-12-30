@@ -1,4 +1,5 @@
 #include <control_library/scenario_nmpc.hpp>
+#include "differentiable_models_internal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,6 +55,7 @@ struct Tree {
     Layout layout;
     Vector weights, ulo, uhi;
     Matrix xlo, xhi;
+    std::vector<double> times;
 };
 
 Tree prepare(const ScenarioNmpcProblem& p) {
@@ -79,15 +81,26 @@ Tree prepare(const ScenarioNmpcProblem& p) {
                     static_cast<Eigen::Index>(scenario.groups.size()) == h,
                 "Invalid scenario weight, parameters or groups");
         weights(s) = scenario.weight;
-        for (Eigen::Index k = 0; k < h; ++k)
-            require(std::isfinite(p.initial_time + k*p.system.sample_time) &&
-                        (k == 0 || p.initial_time + k*p.system.sample_time >
-                                       p.initial_time + (k-1)*p.system.sample_time),
-                    "Scenario time grid does not advance");
     }
-    require(std::isfinite(p.initial_time + h*p.system.sample_time) &&
-                p.initial_time + h*p.system.sample_time >
-                    p.initial_time + (h-1)*p.system.sample_time, "Invalid scenario terminal time");
+    // Every scenario uses the same clock. Retain the ordinary grid when it
+    // advances, and otherwise retry the whole affine grid with one rounding
+    // per node. In either case validate before any model or cost callback.
+    std::vector<double> times(static_cast<std::size_t>(h + 1));
+    bool valid_grid = true;
+    for (Eigen::Index k = 0; k <= h; ++k) {
+        times[k] = p.initial_time + k*p.system.sample_time;
+        if (!std::isfinite(times[k]) || (k != 0 && !(times[k] > times[k - 1]))) {
+            valid_grid = false;
+            break;
+        }
+    }
+    if (!valid_grid) {
+        for (Eigen::Index k = 0; k <= h; ++k) {
+            times[k] = std::fma(static_cast<double>(k), p.system.sample_time, p.initial_time);
+            require(std::isfinite(times[k]) && (k == 0 || times[k] > times[k - 1]),
+                    k == h ? "Invalid scenario terminal time" : "Scenario time grid does not advance");
+        }
+    }
     // Equal information histories cannot be split. Distinct groups cannot merge.
     for (Eigen::Index s = 0; s < count; ++s) {
         for (Eigen::Index t = 0; t < s; ++t) {
@@ -122,7 +135,7 @@ Tree prepare(const ScenarioNmpcProblem& p) {
     Matrix xhi = node_bound(p.state_upper, n, h+1, inf);
     require((xlo.array() <= xhi.array()).all(), "Inconsistent scenario state bounds");
     return {std::move(layout), std::move(weights), std::move(ulo), std::move(uhi),
-            std::move(xlo), std::move(xhi)};
+            std::move(xlo), std::move(xhi), std::move(times)};
 }
 
 Vector stage_parameter(const ScenarioNmpcProblem& p, Eigen::Index s, Eigen::Index k) {
@@ -188,7 +201,7 @@ ScenarioNmpcResult solve_scenario_nmpc(const ScenarioNmpcProblem& p, const Scena
             const Vector param = stage_parameter(p,s,k);
             if (!guess.states.empty()) x = guess.states[s].col(k+1);
             else {
-                x = p.system.transition.value(p.initial_time + k*p.system.sample_time, x, u, param);
+                x = p.system.transition.value(tree.times[k], x, u, param);
                 if (x.size() != n || !x.allFinite())
                     return failure(NumericalStatus::numerical_failure, "Nonfinite scenario rollout");
             }
@@ -202,8 +215,8 @@ ScenarioNmpcResult solve_scenario_nmpc(const ScenarioNmpcProblem& p, const Scena
     const Vector probe_u = start.segment(l.input(0,0),m);
     const Vector probe_p = stage_parameter(p,0,0);
     const Eigen::Index path_rows = p.path ? p.path(p.initial_time, p.initial_state, probe_u, probe_p).value.size() : 0;
-    const Eigen::Index terminal_rows = p.terminal ? p.terminal(p.initial_time+h*p.system.sample_time,
-                                                             p.initial_state).value.size() : 0;
+    const Eigen::Index terminal_rows = p.terminal ? p.terminal(tree.times.back(),
+                                                             start.segment(l.state(0,h),n)).value.size() : 0;
     require((p.path || (!p.path_lower.size() && !p.path_upper.size())) &&
                 (p.terminal || (!p.terminal_lower.size() && !p.terminal_upper.size())),
             "Bounds supplied without a scenario constraint");
@@ -237,20 +250,25 @@ ScenarioNmpcResult solve_scenario_nmpc(const ScenarioNmpcProblem& p, const Scena
                 if (k) x = z.segment(l.state(s,k),n);
                 const auto ui = l.input(s,k);
                 const Vector u = z.segment(ui,m), param = stage_parameter(p,s,k);
-                const auto value = p.stage_cost(p.initial_time+k*p.system.sample_time,x,u,param);
+                const auto value = p.stage_cost(tree.times[k],x,u,param);
                 require(value.state_gradient.size() == n && value.input_gradient.size() == m,
                         "Invalid scenario stage gradient");
                 out.value += tree.weights(s)*value.value;
                 if (k) out.gradient.segment(l.state(s,k),n) += tree.weights(s)*value.state_gradient;
                 out.gradient.segment(ui,m) += tree.weights(s)*value.input_gradient;
             }
-            const auto terminal = p.terminal_cost(p.initial_time+h*p.system.sample_time,z.segment(l.state(s,h),n));
+            const auto terminal = p.terminal_cost(tree.times.back(),z.segment(l.state(s,h),n));
             require(terminal.gradient.size() == n, "Invalid scenario terminal gradient");
             out.value += tree.weights(s)*terminal.value;
             out.gradient.segment(l.state(s,h),n) += tree.weights(s)*terminal.gradient;
         }
         return out;
     };
+    // Scenario parameters are supplied tree data, not decision variables.
+    // The common initial state is also fixed. Numerical transitions need only
+    // input partials at the first node, then state/input partials thereafter.
+    const bool numerical_transition = !p.system.transition.jacobian && !p.system.transition.joint;
+    const bool numerical_held_parameters = p.system.parameter_dimension > 0 && numerical_transition;
     program.constraints = [&](const Vector& z) {
         ValueJacobian out{Vector::Zero(count*stride), Matrix::Zero(count*stride,l.size())};
         for (Eigen::Index s = 0; s < count; ++s) {
@@ -260,11 +278,18 @@ ScenarioNmpcResult solve_scenario_nmpc(const ScenarioNmpcProblem& p, const Scena
                 if (k) x = z.segment(l.state(s,k),n);
                 const auto ui = l.input(s,k), xi = l.state(s,k+1), row = base+k*n;
                 const Vector u = z.segment(ui,m), param = stage_parameter(p,s,k);
-                const double time = p.initial_time+k*p.system.sample_time;
-                const auto next = evaluate_model_jacobian(p.system.transition,{time,x,u,param});
+                const double time = tree.times[k];
+                const TimedOperatingPoint point{time,x,u,param};
+                const bool fixed_numeric_state = k == 0 && numerical_transition;
+                const auto next = fixed_numeric_state
+                    ? detail::evaluate_numeric_model_input_jacobian(p.system.transition, point)
+                    : numerical_held_parameters
+                        ? detail::evaluate_numeric_model_state_input_jacobian(p.system.transition, point)
+                        : evaluate_model_jacobian(p.system.transition, point);
                 require(next.value.size() == n && next.jacobian.state.rows() == n &&
-                            next.jacobian.state.cols() == n && next.jacobian.input.rows() == n &&
-                            next.jacobian.input.cols() == m, "Invalid scenario transition Jacobian");
+                            next.jacobian.state.cols() == (fixed_numeric_state ? 0 : n) &&
+                            next.jacobian.input.rows() == n && next.jacobian.input.cols() == m,
+                        "Invalid scenario transition Jacobian");
                 out.value.segment(row,n) = z.segment(xi,n)-next.value;
                 out.jacobian.block(row,xi,n,n).setIdentity();
                 out.jacobian.block(row,ui,n,m) = -next.jacobian.input;
@@ -281,7 +306,7 @@ ScenarioNmpcResult solve_scenario_nmpc(const ScenarioNmpcProblem& p, const Scena
             }
             if (terminal_rows) {
                 const auto xi = l.state(s,h), row = base+h*n+h*path_rows;
-                const auto term = p.terminal(p.initial_time+h*p.system.sample_time,z.segment(xi,n));
+                const auto term = p.terminal(tree.times.back(),z.segment(xi,n));
                 require(term.value.size() == terminal_rows && term.jacobian.rows() == terminal_rows &&
                             term.jacobian.cols() == n, "Invalid scenario terminal Jacobian");
                 out.value.segment(row,terminal_rows) = term.value;

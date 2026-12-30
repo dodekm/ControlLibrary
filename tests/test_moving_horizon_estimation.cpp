@@ -4,6 +4,7 @@
 
 #include <Eigen/Cholesky>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -319,6 +320,91 @@ void test_callback_workspace_values_with_missing_measurements() {
     }
 }
 
+void test_fixed_inputs_and_parameters_with_sparse_measurements() {
+    // MHE optimizes only the four node states. Both the known control and
+    // fixed model parameter may legitimately be at their zero domain boundary.
+    // The corresponding square roots have no finite derivative at zero, but
+    // the state derivative needed by this problem is well defined.
+    for (bool boundary : {true, false}) {
+        MovingHorizonEstimationProblem problem;
+        problem.initial_time = 1.0;
+        problem.arrival_mean = scalar(0.5);
+        problem.arrival_covariance = variance(0.5);
+        problem.process_covariance = variance(0.25);
+        problem.measurement_covariance = variance(0.5);
+        problem.inputs = (Matrix(2, 3) << 0.0, 0.0, 0.0, 0.125, -0.25, 0.375).finished();
+        problem.initial_measurement_input = (Vector(2) << 0.0, -0.5).finished();
+        problem.parameters = (Vector(2) << 0.0, 0.25).finished();
+        problem.measurements = {scalar(1.5), std::nullopt, std::nullopt, scalar(-0.5)};
+        constexpr double a = 0.75;
+        int transition_calls = 0, output_calls = 0;
+        bool fixed_coordinates = true;
+        const auto known_term = [boundary](double value) {
+            return boundary ? std::sqrt(value) : value;
+        };
+        DifferentiableModelMap transition, output;
+        transition.value = [&](double t, const Vector& state, const Vector& input,
+                                const Vector& parameters) {
+            ++transition_calls;
+            const auto k = static_cast<Eigen::Index>((t - 1.0) / 0.5);
+            fixed_coordinates &= input == problem.inputs.col(k) &&
+                                 parameters == problem.parameters;
+            return scalar(a * state(0) + known_term(input(0)) + input(1) +
+                          known_term(parameters(0)) + parameters(1));
+        };
+        output.value = [&](double t, const Vector& state, const Vector& input,
+                            const Vector& parameters) {
+            ++output_calls;
+            const auto k = static_cast<Eigen::Index>((t - 1.0) / 0.5);
+            const Vector expected_input = k == 0 ? problem.initial_measurement_input
+                                                  : problem.inputs.col(k - 1).eval();
+            fixed_coordinates &= input == expected_input && parameters == problem.parameters;
+            return scalar(state(0) + known_term(input(0)) + 2.0 * input(1) +
+                          known_term(parameters(0)) - parameters(1));
+        };
+        problem.system = {1, 2, 2, 1, 0.5, transition, output};
+
+        // Independently solve the batch Gaussian MAP equations in whitened
+        // coordinates: one arrival, three process, and two measurement rows.
+        Matrix design = Matrix::Zero(6, 4);
+        Vector rhs(6);
+        const double arrival_root = std::sqrt(problem.arrival_covariance(0, 0));
+        const double process_root = std::sqrt(problem.process_covariance(0, 0));
+        const double measurement_root = std::sqrt(problem.measurement_covariance(0, 0));
+        design(0, 0) = 1.0 / arrival_root;
+        rhs(0) = problem.arrival_mean(0) / arrival_root;
+        for (Eigen::Index k = 0; k < 3; ++k) {
+            design(k + 1, k) = -a / process_root;
+            design(k + 1, k + 1) = 1.0 / process_root;
+            rhs(k + 1) = (problem.inputs(1, k) + problem.parameters(1)) / process_root;
+        }
+        design(4, 0) = design(5, 3) = 1.0 / measurement_root;
+        rhs(4) = ((*problem.measurements.front())(0) -
+                  (2.0 * problem.initial_measurement_input(1) - problem.parameters(1))) /
+                 measurement_root;
+        rhs(5) = ((*problem.measurements.back())(0) -
+                  (2.0 * problem.inputs(1, 2) - problem.parameters(1))) /
+                 measurement_root;
+        const Vector expected = (design.transpose() * design).ldlt().solve(design.transpose() * rhs);
+        const double expected_objective = 0.5 * (design * expected - rhs).squaredNorm();
+
+        NonlinearProgramOptions options;
+        options.maximum_iterations = 1;
+        const auto result = solve_moving_horizon_estimation(problem, {}, options);
+        check(result.complete() && result.optimization.iterations == 1 &&
+                  result.optimization.function_evaluations == 2,
+              "MHE remains solvable with prescribed domain-boundary inputs and parameters");
+        check((result.states.row(0).transpose() - expected).stableNorm() < 5e-7,
+              "Sparse-measurement MHE agrees with independent batch MAP states");
+        near(result.optimization.objective, expected_objective, 1e-10,
+             "Sparse-measurement MHE agrees with the independent objective");
+        // One nominal evaluation plus two state probes per model call; no
+        // probes or derivatives for the two inputs or two fixed parameters.
+        check(fixed_coordinates && transition_calls == 2 * 3 * 3 && output_calls == 2 * 2 * 3,
+              "Finite differences preserve prescribed data and omit missing measurements");
+    }
+}
+
 void test_bounded_nonlinear_window_with_correlated_measurements() {
     constexpr Eigen::Index n = 2;
     constexpr Eigen::Index horizon = 35;
@@ -409,9 +495,340 @@ void test_bounded_nonlinear_window_with_correlated_measurements() {
     near(fit.optimization.objective, expected_objective, 1e-8, "Planted bounded MHE objective");
 }
 
+void test_residual_workspace_mixed_dimensions() {
+    constexpr Eigen::Index n = 2, nodes = 5;
+    Matrix transition(n,n), output(1,n), p(n,n), q(n,n);
+    transition << 0.75, 0.12, -0.07, 0.91;
+    output << 1.0, -0.4;
+    p << 0.6, 0.18, 0.18, 0.42;
+    q << 0.07, -0.02, -0.02, 0.09;
+    const Matrix r = variance(0.13);
+    MovingHorizonEstimationProblem problem;
+    problem.system = {n,0,0,1,0.2,
+        {[transition](double, const Vector& x,const Vector&,const Vector&) -> Vector { return transition*x; },
+         [transition](double,const Vector&,const Vector&,const Vector&) { return ModelJacobian{transition,Matrix(2,0),Matrix(2,0)}; }, {}},
+        {[output](double,const Vector& x,const Vector&,const Vector&) -> Vector { return output*x; },
+         [output](double,const Vector&,const Vector&,const Vector&) { return ModelJacobian{output,Matrix(1,0),Matrix(1,0)}; }, {}}};
+    problem.arrival_mean = (Vector(n) << 0.4,-0.2).finished();
+    problem.arrival_covariance=p;
+    problem.process_covariance=q;
+    problem.measurement_covariance=r;
+    problem.inputs=Matrix(0,nodes-1);
+    problem.measurements={scalar(0.3), std::nullopt, scalar(-0.2), std::nullopt, scalar(0.8)};
+    // Independent block Gaussian MAP equation, with correlated state residuals
+    // and a different measurement dimension, including missing samples.
+    Matrix normal=Matrix::Zero(n*nodes,n*nodes);
+    Vector rhs=Vector::Zero(n*nodes);
+    const Matrix pinv=p.llt().solve(Matrix::Identity(n,n));
+    const Matrix qinv=q.llt().solve(Matrix::Identity(n,n));
+    normal.topLeftCorner(n,n)+=pinv;
+    rhs.head(n)=pinv*problem.arrival_mean;
+    for(Eigen::Index i=0;i<nodes-1;++i) {
+        normal.block(i*n,i*n,n,n)+=transition.transpose()*qinv*transition;
+        normal.block(i*n,(i+1)*n,n,n)-=transition.transpose()*qinv;
+        normal.block((i+1)*n,i*n,n,n)-=qinv*transition;
+        normal.block((i+1)*n,(i+1)*n,n,n)+=qinv;
+    }
+    for(Eigen::Index i=0;i<nodes;++i) {
+        if(problem.measurements[i]) {
+            normal.block(i*n,i*n,n,n)+=output.transpose()*output/r(0,0);
+            rhs.segment(i*n,n)+=output.transpose()*(*problem.measurements[i])/r(0,0);
+        }
+    }
+    const Vector oracle=normal.ldlt().solve(rhs);
+    NonlinearProgramOptions options;
+    options.maximum_iterations=3;
+    for(double initial : {0.0,2.0}) {
+        const auto result=solve_moving_horizon_estimation(problem,Matrix::Constant(n,nodes,initial),options);
+        check(result.complete() && (result.states.reshaped()-oracle).norm()<2e-6,
+              "Mixed-dimension MHE residual workspace preserves the correlated batch MAP solution");
+    }
+}
+
+void test_covariance_units_and_local_symmetry() {
+    const auto identity=[](double,const Vector& x,const Vector&,const Vector&) {return x;};
+    const auto jac=[](double,const Vector& x,const Vector&,const Vector&) {
+        return ModelJacobian{Matrix::Identity(x.size(),x.size()),Matrix(x.size(),0),Matrix(x.size(),0)};
+    };
+    MovingHorizonEstimationProblem p;
+    p.system = {2,0,0,0,1.0,{identity,jac,{}},{}};
+    p.arrival_mean=Vector::Zero(2);
+    Matrix diagonal=Matrix::Zero(2,2);
+    diagonal.diagonal()<<0x1p800,0x1p-800;
+    Matrix correlated=diagonal;
+    // D=diag(2^400,2^-400), so covariance(0,1)=correlation(0,1).
+    correlated(0,1)=correlated(1,0)=0.25;
+    p.arrival_covariance=diagonal;
+    p.process_covariance=diagonal;
+    Matrix initial(2,1);
+    initial.col(0)<<0.5*0x1p400,-0.25*0x1p-400;
+    NonlinearProgramOptions opts;
+    opts.maximum_iterations=0;
+    const auto diagonal_result=solve_moving_horizon_estimation(p,initial,opts);
+    check(diagonal_result.optimization.status==NumericalStatus::max_iterations &&
+              diagonal_result.optimization.function_evaluations==1 && diagonal_result.states==initial,
+          "Independent positive variances retain both physical units in MHE");
+    near(diagonal_result.optimization.objective,0.15625,1e-14,
+         "Independent standardized arrival residual objective");
+
+    // Exercise arrival, process and measurement factors together. In
+    // correlation coordinates the three standardized residuals are
+    // (0.5,-0.25), (0.25,0.5), and (0.25,0.25), respectively.
+    p.system={2,0,0,2,1.0,{identity,jac,{}},{identity,jac,{}}};
+    p.arrival_covariance=correlated;
+    p.measurement_covariance=correlated;
+    p.inputs=Matrix(0,1);
+    p.measurements={std::nullopt,(Vector(2)<<0.5*0x1p400,0.0).finished()};
+    Matrix window(2,2);
+    window.col(0)=initial.col(0);
+    window.col(1)<<0.75*0x1p400,0.25*0x1p-400;
+    const auto mixed=solve_moving_horizon_estimation(p,window,opts);
+    check(mixed.optimization.status==NumericalStatus::max_iterations &&
+              mixed.optimization.function_evaluations==1 && mixed.states==window,
+          "MHE correlated whitening evaluates all differently scaled residual blocks");
+    // Inverse correlation is [1,-1/4;-1/4,1]/(15/16). Thus the
+    // respective half-quadratic costs are exactly 0.2, 0.15625, 0.05.
+    near(mixed.optimization.objective,0.40625,2e-14,
+         "Mixed-unit MHE objective against independent analytic correlation inverse");
+
+    // The large, independent first variance must not hide gross asymmetry
+    // between two smaller physical channels, including a covariance of an
+    // unused residual block whose data are still required to be valid.
+    MovingHorizonEstimationProblem invalid;
+    invalid.system={3,0,0,3,1.0,{identity,jac,{}},{identity,jac,{}}};
+    invalid.arrival_mean=Vector::Zero(3);
+    invalid.arrival_covariance=Matrix::Identity(3,3);
+    invalid.process_covariance=Matrix::Identity(3,3);
+    invalid.measurement_covariance=Matrix::Identity(3,3);
+    Matrix asym=Matrix::Identity(3,3);
+    asym(0,0)=0x1p40;
+    asym(1,2)=0.75; asym(2,1)=-0.75;
+    for (int kind=0;kind<3;++kind) {
+        auto problem=invalid;
+        if(kind==0)problem.arrival_covariance=asym;
+        if(kind==1)problem.process_covariance=asym;
+        if(kind==2)problem.measurement_covariance=asym;
+        bool rejected=false;
+        try {(void)solve_moving_horizon_estimation(problem,{},opts);}
+        catch(const std::invalid_argument&) {rejected=true;}
+        check(rejected,"MHE rejects asymmetric covariance in its own correlation units");
+    }
+    Matrix singular=Matrix::Identity(3,3);
+    singular(0,0)=0x1p40;
+    singular(1,2)=singular(2,1)=1.0;
+    invalid.arrival_covariance=singular;
+    bool rejected=false;
+    try {(void)solve_moving_horizon_estimation(invalid,{},opts);}
+    catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"MHE still rejects a singular correlation matrix");
+}
+
+void test_exact_small_covariance_contract() {
+    // Raw singular covariances can pass the rounded correlation LLT.
+    // Validate all explicit covariance blocks even when no corresponding
+    // residual is present, and before calling the user's model functions.
+    auto trial=[](const Matrix& covariance,int block,bool active,bool valid) {
+        const Eigen::Index n=covariance.rows();
+        int calls=0;
+        const auto identity=[&](double,const Vector& x,const Vector&,const Vector&) {
+            ++calls;return x;
+        };
+        MovingHorizonEstimationProblem p;
+        p.system={n,0,0,n,1.,{identity,{},{}},{identity,{},{}}};
+        p.arrival_mean=Vector::Zero(n);
+        p.arrival_covariance=p.process_covariance=p.measurement_covariance=Matrix::Identity(n,n);
+        p.inputs=Matrix(0,active?1:0);
+        if(active)p.measurements={std::nullopt,Vector::Zero(n)};
+        if(block==0)p.arrival_covariance=covariance;
+        if(block==1)p.process_covariance=covariance;
+        if(block==2)p.measurement_covariance=covariance;
+        Matrix start=Matrix::Ones(n,active?2:1);
+        if(active)start.col(1)*=2.; // nonzero process residual as well as output residual
+        NonlinearProgramOptions opts;opts.maximum_iterations=0;
+        bool rejected=false;
+        try {
+            const auto r=solve_moving_horizon_estimation(p,start,opts);
+            check(valid,"Original exact singular or indefinite explicit MHE covariance accepted");
+            check(r.states==start && std::isfinite(r.optimization.objective) &&
+                  r.optimization.function_evaluations==1,
+                  "A strict positive nearby covariance keeps the old evaluable trajectory");
+        } catch(const std::invalid_argument&) {rejected=true;}
+        check(rejected==!valid,"Exact small prior covariance contract");
+        if(!valid)check(calls==0,"Invalid covariance fails before any user model evaluation");
+    };
+    for(double sign:{1.,-1.}) {
+        Matrix p(2,2);p<<2.,sign*4.,sign*4.,8.;
+        for(bool active:{false,true})for(int kind=0;kind<3;++kind)trial(p,kind,active,false);
+        Matrix positive=p;positive(0,1)=positive(1,0)=std::nextafter(sign*4.,0.);
+        Matrix negative=p;negative(0,1)=negative(1,0)=std::nextafter(sign*4.,sign*8.);
+        for(int kind=0;kind<3;++kind){trial(positive,kind,true,true);trial(negative,kind,true,false);}
+    }
+    Matrix rank2(3,3);rank2<<2.,0.,2.,0.,2.,2.,2.,2.,4.;
+    for(bool active:{false,true})for(int kind=0;kind<3;++kind)trial(rank2,kind,active,false);
+    Matrix positive=rank2;positive(2,2)=4.+0x1p-47;
+    Matrix negative=rank2;negative(2,2)=std::nextafter(4.,0.);
+    for(int kind=0;kind<3;++kind){trial(positive,kind,true,true);trial(negative,kind,true,false);}
+    Matrix tolerated(2,2);tolerated<<1.,.25,.25+0x1p-50,2.;
+    for(int kind=0;kind<3;++kind)trial(tolerated,kind,true,true);
+}
+
+void test_half_whitened_norm_range() {
+    const auto identity=[](double,const Vector& x,const Vector&,const Vector&) {return x;};
+    MovingHorizonEstimationProblem p;
+    p.system={1,0,0,0,1.0,{identity,{},{}},{}};
+    p.arrival_mean=Vector::Zero(1);
+    p.arrival_covariance=p.process_covariance=Matrix::Identity(1,1);
+    NonlinearProgramOptions opts;
+    opts.maximum_iterations=0;
+    const auto large=solve_moving_horizon_estimation(p,Matrix::Constant(1,1,0x1p512),opts);
+    check(large.optimization.status==NumericalStatus::max_iterations &&
+              large.optimization.function_evaluations==1 && large.states(0,0)==0x1p512,
+          "MHE evaluates a finite half-square despite overflow of the unweighted square");
+    near(large.optimization.objective/0x1p1023,1.0,0.0,"Representable extreme whitened objective");
+
+    // Four squared terms, each 9/16 of the smallest subnormal, should
+    // sum before halving and rounding: 4 * (9/16) / 2 = 9/8 -> 1 unit.
+    p.system={4,0,0,0,1.0,{identity,{},{}},{}};
+    p.arrival_mean=Vector::Zero(4);
+    p.arrival_covariance=p.process_covariance=Matrix::Identity(4,4);
+    const Matrix tiny=Matrix::Constant(4,1,0.75*0x1p-537);
+    const auto small=solve_moving_horizon_estimation(p,tiny,opts);
+    check(small.complete() && small.optimization.function_evaluations==1 && small.states==tiny &&
+              small.optimization.objective==std::numeric_limits<double>::denorm_min(),
+          "Sum and halve subnormal squared residual contributions before rounding");
+}
+
+void test_representable_affine_time_grid() {
+    constexpr double big = 0x1.8p1023, ulp = 0x1p-52;
+    constexpr double fractional_step = 0x1.ccccccccccccdp-53;
+    const double maximum = std::numeric_limits<double>::max();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    struct GridCase {
+        double initial, step;
+        Eigen::Index intervals;
+        std::vector<double> expected;
+        bool missing_middle{false};
+    };
+    // Empty expected clock means a genuinely invalid grid. Finite reference
+    // nodes are specific dyadic values, not the implementation's FMA result.
+    std::vector<double> decimal_grid;
+    for (int k = 0; k <= 4; ++k)
+        decimal_grid.push_back(-0.3 + k * 0.1); // existing accepted clock
+    const std::vector<GridCase> cases{
+        {-big, big, 2, {-big, 0.0, big}},
+        {-maximum, maximum, 2, {-maximum, 0.0, maximum}},
+        {1.0, fractional_step, 5,
+         {1.0, 1.0 + ulp, 1.0 + 2.0 * ulp, 1.0 + 3.0 * ulp,
+          1.0 + 4.0 * ulp, 1.0 + 5.0 * ulp}},
+        {1.0, fractional_step, 4,
+         {1.0, 1.0 + ulp, 1.0 + 2.0 * ulp, 1.0 + 3.0 * ulp,
+          1.0 + 4.0 * ulp}},
+        {1.0, fractional_step, 6, {}}, // fused k=6 also collapses
+        {-big, big, 3, {}},            // true final overflow
+        {1.0, ulp / 4.0, 1, {}},      // no advancing representable node
+        {nan, 0.1, 4, {}},
+        {-0.25, 0.125, 0, {-0.25}},
+        {-0.3, 0.1, 4, decimal_grid, true}};
+    for (bool analytical : {false, true}) {
+        for (const auto& fixture : cases) {
+            std::vector<double> transitions, outputs, transition_jacobians, output_jacobians;
+            const auto time_index = [&](double t) {
+                const auto it = std::find(fixture.expected.begin(), fixture.expected.end(), t);
+                check(it != fixture.expected.end(), "MHE callback received an unexpected clock");
+                return static_cast<double>(it - fixture.expected.begin());
+            };
+            DifferentiableModelMap transition, output;
+            transition.value = [&](double t, const Vector& x, const Vector&, const Vector&) -> Vector {
+                transitions.push_back(t);
+                (void)time_index(t);
+                return x + Vector::Ones(1);
+            };
+            output.value = [&](double t, const Vector& x, const Vector&, const Vector&) -> Vector {
+                outputs.push_back(t);
+                return x + scalar(time_index(t));
+            };
+            if (analytical) {
+                transition.jacobian = [&](double t, const Vector&, const Vector&, const Vector&) {
+                    transition_jacobians.push_back(t);
+                    (void)time_index(t);
+                    return ModelJacobian{Matrix::Ones(1, 1), Matrix(1, 0), Matrix(1, 0)};
+                };
+                output.jacobian = [&](double t, const Vector&, const Vector&, const Vector&) {
+                    output_jacobians.push_back(t);
+                    (void)time_index(t);
+                    return ModelJacobian{Matrix::Ones(1, 1), Matrix(1, 0), Matrix(1, 0)};
+                };
+            }
+            MovingHorizonEstimationProblem problem;
+            problem.system = {1, 0, 0, 1, fixture.step, transition, output};
+            problem.initial_time = fixture.initial;
+            problem.arrival_mean = Vector::Zero(1);
+            problem.arrival_covariance = problem.process_covariance =
+                problem.measurement_covariance = Matrix::Ones(1, 1);
+            problem.inputs = Matrix(0, fixture.intervals);
+            Matrix guess(1, fixture.intervals + 1);
+            std::vector<double> expected_transitions, expected_outputs,
+                expected_transition_jacobians, expected_output_jacobians;
+            for (Eigen::Index k = 0; k <= fixture.intervals; ++k) {
+                guess(0, k) = static_cast<double>(k);
+                const bool measured = !(fixture.missing_middle && k == 2);
+                if (measured)
+                    problem.measurements.emplace_back(scalar(2.0 * k));
+                else
+                    problem.measurements.push_back(std::nullopt);
+                if (fixture.expected.empty())
+                    continue;
+                // The numerical state Jacobian uses the nominal and two
+                // state probes at exactly the same timestamp.
+                for (int j = 0; j < (analytical ? 1 : 3); ++j) {
+                    if (k < fixture.intervals)
+                        expected_transitions.push_back(fixture.expected[k]);
+                    if (measured)
+                        expected_outputs.push_back(fixture.expected[k]);
+                }
+                if (analytical) {
+                    if (k < fixture.intervals)
+                        expected_transition_jacobians.push_back(fixture.expected[k]);
+                    if (measured)
+                        expected_output_jacobians.push_back(fixture.expected[k]);
+                }
+            }
+            NonlinearProgramOptions opts;
+            opts.maximum_iterations = 1;
+            if (fixture.expected.empty()) {
+                bool rejected = false;
+                try {
+                    (void)solve_moving_horizon_estimation(problem, guess, opts);
+                } catch (const std::invalid_argument&) {
+                    rejected = true;
+                }
+                check(rejected && transitions.empty() && outputs.empty() &&
+                          transition_jacobians.empty() && output_jacobians.empty(),
+                      "Invalid MHE clock is rejected before evaluating the model");
+                continue;
+            }
+            const auto result = solve_moving_horizon_estimation(problem, guess, opts);
+            check(result.complete() && result.states == guess &&
+                      result.optimization.objective == 0.0 &&
+                      result.optimization.stationarity_residual == 0.0 &&
+                      result.optimization.function_evaluations == 1 &&
+                      result.optimization.iterations == 0,
+                  "Representable MHE grid preserves the exact zero-residual solution");
+            check(transitions == expected_transitions && outputs == expected_outputs &&
+                      transition_jacobians == expected_transition_jacobians &&
+                      output_jacobians == expected_output_jacobians,
+                  "MHE transition, output and derivative callbacks share the accepted time grid");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
+    test_covariance_units_and_local_symmetry();
+    test_exact_small_covariance_contract();
+    test_half_whitened_norm_range();
     test_linear_gaussian_conditioning();
     test_gauss_newton_identity_fallbacks();
     test_banded_active_set_releases_nonzero_bound();
@@ -420,4 +837,7 @@ int main() {
     test_nonlinear_transition_and_sensor();
     test_callback_workspace_values_with_missing_measurements();
     test_bounded_nonlinear_window_with_correlated_measurements();
+    test_fixed_inputs_and_parameters_with_sparse_measurements();
+    test_residual_workspace_mixed_dimensions();
+    test_representable_affine_time_grid();
 }

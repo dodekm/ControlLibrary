@@ -20,7 +20,12 @@ the reverse discrete adjoint recursion
 \]
 
 Thus each objective gradient uses one forward trajectory and one backward
-costate sweep. For state dimension n and input dimension m, auxiliary
+costate sweep. Since the initial state is given and its derivative is not
+returned, the sweep needs only the terminal costate and the intermediate
+costates through the first updated state; it omits the unused initial-state
+costate product. All supplied state/input derivative callbacks are still
+evaluated and validated in their original order, including at the first
+state. For state dimension n and input dimension m, auxiliary
 storage including the trajectories is O(N(n+m) + n(n+m)), not O(N n(n+m)).
 This excludes any workspace owned by callbacks. This follows the discrete adjoint treatment
 in Ringset, Imsland, and Foss, “On Gradient Computation in Single-Shooting
@@ -44,10 +49,19 @@ returns an input only when the projected-gradient tolerance was met and the
 result status is success. Callers must still validate that a local stationary
 solution suits their operating region and safety requirements.
 
+Each completed rollout keeps the individual callback cost values in call-local workspace. The reported objective preserves ordinary well-conditioned sums; a signed binary accumulator resolves severe cancellation or intermediate overflow before rejecting a genuinely unrepresentable result. Armijo compares the sum of corresponding stage and terminal cost differences with the slope of the represented projected input displacement. A guarded ordinary reduction and exact binary product fallback prevent a large control-independent cost offset, an unrepresentable intermediate displacement or slope, or rounding of the absolute totals from changing sufficient-decrease acceptance. A trial coordinate whose separate step product overflowed is re-evaluated with fused multiply-add before projecting onto its finite bounds. Accepted/rejected rollout counts and last-complete-iterate rollback are unchanged; no additional callbacks are needed. This cannot recover a cost difference that was already rounded inside an individual user's callback, and does not change the local first-order nature of the solver.
+
 The accepted line-search trajectory is reused, not simulated again.
 `objective_evaluations` counts completed objective rollouts, including rejected
-trials. If an evaluation fails after a valid iterate, controls, states,
-objective and gradient remain those of the last fully evaluated iterate.
+trials, including a decreasing objective whose derivative evaluation is rejected.
+A trial passing Armijo is committed only if its adjoint also succeeds. Correctly
+shaped nonfinite derivatives, derivative callbacks reporting `NonfiniteEvaluation`
+or `std::domain_error`, and an unrepresentable adjoint gradient reject that
+trial and allow a shorter backtrack within the original work budget. Malformed
+callback dimensions and unrelated exceptions remain terminal failures. The
+initial derivative must be valid; `evaluate_direct_shooting` still reports
+invalid callback results as exceptions. If no valid update is accepted, controls,
+states, objective and gradient remain those of the last fully evaluated iterate.
 
 Callbacks should be deterministic functions of their arguments; derivative
 callbacks are invoked in reverse stage order and only on trajectories for

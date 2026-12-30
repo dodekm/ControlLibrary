@@ -38,15 +38,7 @@ bool valid_options(const QuadraticProgramOptions& o) {
            (o.absolute_tolerance > 0 || o.relative_tolerance > 0) && o.max_iterations > 0;
 }
 
-// Check curvature *before* adding either regularizer. Unit diagonal avoids
-// masking a small indefinite block with an unrelated large positive entry.
-Sparse normalize_hessian(const Sparse& P, Vector& scale, Factor* retained_curvature) {
-    for (Index i = 0; i < P.cols(); ++i) {
-        if (!(P.coeff(i, i) > 0)) {
-            throw std::invalid_argument("Sparse QP requires a positive definite Hessian");
-        }
-        scale[i] = 1.0 / std::sqrt(P.coeff(i, i));
-    }
+Sparse scaled_hessian(const Sparse& P, const Vector& scale) {
     Sparse normalized = P;
     for (Index col = 0; col < P.cols(); ++col) {
         for (Sparse::InnerIterator entry(normalized, col); entry; ++entry) {
@@ -63,6 +55,19 @@ Sparse normalize_hessian(const Sparse& P, Vector& scale, Factor* retained_curvat
             entry.valueRef() = value;
         }
     }
+    return normalized;
+}
+
+// Check curvature *before* adding either regularizer. Unit diagonal avoids
+// masking a small indefinite block with an unrelated large positive entry.
+Sparse normalize_hessian(const Sparse& P, Vector& scale, Factor* retained_curvature) {
+    for (Index i = 0; i < P.cols(); ++i) {
+        if (!(P.coeff(i, i) > 0)) {
+            throw std::invalid_argument("Sparse QP requires a positive definite Hessian");
+        }
+        scale[i] = 1.0 / std::sqrt(P.coeff(i, i));
+    }
+    Sparse normalized = scaled_hessian(P, scale);
     const double threshold = 16.0 * std::numeric_limits<double>::epsilon() * P.cols();
     Factor temporary_curvature;
     Factor& curvature = retained_curvature ? *retained_curvature : temporary_curvature;
@@ -221,8 +226,15 @@ struct PreparedSparseQuadraticProgram::Data {
         A.prune(0.0);
         can_polish = P.cols() >= minimum_polish_variables && A.nonZeros() > 0 &&
                      options.max_iterations > first_polish_iteration;
-        Sparse system = normalize_hessian(P, columns, can_polish ? &curvature : nullptr);
+        // With no constraint rows, the certified Hessian factor is the solve itself.
+        // Store it instead of preparing the proximal factor eagerly.
+        Factor* retained = can_polish ? &curvature : A.rows() == 0 ? &factor : nullptr;
+        Sparse system = normalize_hessian(P, columns, retained);
         B = A;
+        if (A.rows() == 0) {
+            ready = true;
+            return;
+        }
         normalize_rows(B, columns, rows, row_norms);
         if (B.rows() > 0) {
             const Sparse gram = B.transpose() * B;
@@ -342,6 +354,7 @@ QuadraticProgramResult PreparedSparseQuadraticProgram::solve(const Vector& q, co
     };
 
     Vector rhs(n), next(n), argument(m);
+    std::optional<Factor> proximal_fallback;
     while (true) {
         result.status = assess(x, y, z, result);
         if (result.status == NumericalStatus::numerical_failure) {
@@ -353,6 +366,29 @@ QuadraticProgramResult PreparedSparseQuadraticProgram::solve(const Vector& q, co
         }
         if (result.status == NumericalStatus::success || result.iterations == o.max_iterations) {
             return result;
+        }
+        if (m == 0 && result.iterations == 0) {
+            next = d.factor.solve(-cost);
+            QuadraticProgramResult candidate;
+            candidate.iterations = 0; // No splitting iterations in the direct solve.
+            if (next.allFinite()) {
+                candidate.status = assess(next, y, z, candidate);
+                if (candidate.status == NumericalStatus::success) {
+                    return candidate;
+                }
+            }
+            // An accurately factored, scaled system need not satisfy the requested
+            // componentwise tolerances in original units. Keep the existing
+            // proximal iteration and its budget for this case only.
+            Sparse system = scaled_hessian(d.P, d.columns);
+            system.diagonal().array() += o.sigma;
+            proximal_fallback.emplace();
+            proximal_fallback->compute(system);
+            if (proximal_fallback->info() != Eigen::Success ||
+                !proximal_fallback->vectorD().allFinite() ||
+                proximal_fallback->vectorD().minCoeff() <= 0) {
+                break;
+            }
         }
         if (d.can_polish && (result.iterations == first_polish_iteration || result.iterations == 100)) {
             if (const auto point = polish(d.curvature, d.B, cost, lower, upper, lo, hi, y)) {
@@ -367,7 +403,7 @@ QuadraticProgramResult PreparedSparseQuadraticProgram::solve(const Vector& q, co
         ++result.iterations;
         rhs = o.sigma * x - cost;
         rhs.noalias() += d.B.transpose() * (o.rho * z - y);
-        next = d.factor.solve(rhs);
+        next = (proximal_fallback ? *proximal_fallback : d.factor).solve(rhs);
         if (!rhs.allFinite() || !next.allFinite()) {
             break;
         }

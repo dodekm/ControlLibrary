@@ -55,6 +55,9 @@ struct FrequencyResponseEstimate {
 ///
 /// Only complete segments contribute to the spectrum averages. H1 assumes output noise uncorrelated
 /// with the measured input. Feedback can violate this assumption and bias the estimate.
+/// The exceptional numerical-range path retains segment scales and spectral powers in binary
+/// exponent form. This avoids rejecting weak excitation solely because a squared amplitude
+/// underflows; it does not recover information lost inside an individual binary64 FFT.
 /// @param input Input samples in chronological order.
 /// @param output Output samples aligned with input, of the same length.
 /// @param sample_time Positive sample period in seconds.

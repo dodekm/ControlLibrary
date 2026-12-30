@@ -27,15 +27,21 @@ SampleStatistics sample_statistics(const Matrix& samples);
 /// @brief Calculate the mean of each sample column.
 /// @param samples Finite nonempty matrix with one observation per row.
 /// @return Vector with one mean per column.
+/// Uses compensated sums normally and an exact binary sum/count division where
+/// overflow or cancellation of the compensation would lose significant tails.
 Vector sample_mean(const Matrix& samples);
 /// @brief Calculate centered covariance with the unbiased divisor N−1.
 /// @param samples Finite matrix with at least two observed rows.
-/// @return Unbiased sample covariance.
+/// @return Unbiased sample covariance. Wide-unit cross cancellation uses a guarded
+/// exact binary centered numerator to recover representable small cross terms.
 /// @throws std::invalid_argument If the supplied sample matrix is invalid or too short.
 Matrix sample_covariance(const Matrix& samples);
 
 /// @brief Mergeable centered-moment accumulator for streaming observations.
-/// Stores count, mean and centered scatter. Updates and merges retain the prior accumulator on overflow.
+/// Stores count, mean with a compensated observation-sum residual, and centered scatter.
+/// Updates and merges retain the prior accumulator on overflow. The public mean
+/// is rounded to a double; the private sum residual is retained for subsequent
+/// centered-moment operations, including scaled residuals for tiny means.
 class RunningStatistics {
   public:
     /// @brief Construct an empty accumulator.
@@ -73,13 +79,25 @@ class RunningStatistics {
   private:
     Eigen::Index count_{};
     Vector mean_;
+    Vector mean_correction_; ///< Observation-sum residual relative to public mean; scaled for tiny means.
     Matrix scatter_;
+    // Lazily allocated transactional workspace, reused across updates and merges.
+    void prepare_workspace();
+    Vector delta_workspace_;
+    Vector mean_workspace_;
+    Vector correction_workspace_;
+    Matrix scatter_workspace_;
 };
 
 /// @brief Whiten a residual using a lower-triangular Cholesky solve.
 /// @param residual Finite nonempty residual in observation coordinates.
 /// @param covariance Symmetric positive definite covariance of matching dimension.
 /// @return The solution of @f$Lz=r@f$, where @f$LL^T@f$ is the covariance.
+/// A guarded signed-binary row reduction handles subnormal products and
+/// range-overflowing intermediate standardized values for the computed factor.
+/// Exactly symmetric coupled two- and three-coordinate covariances additionally
+/// require positive original represented Sylvester minors, checked also by
+/// Gaussian log likelihood and the innovation diagnostics.
 /// @throws std::invalid_argument If the residual or covariance is invalid.
 /// @throws std::overflow_error If the whitened residual is not representable.
 Vector whiten_residual(const Vector& residual, const Matrix& covariance);
@@ -88,13 +106,17 @@ Vector whiten_residual(const Vector& residual, const Matrix& covariance);
 /// @param mean Gaussian mean of matching dimension.
 /// @param covariance Symmetric positive definite Gaussian covariance.
 /// @return Natural log density including the normalization constant.
+/// The half-quadratic term is reduced before rounding when the full squared norm
+/// would overflow or individual products become subnormal.
+/// @throws std::overflow_error If the log density or standardized residual is not representable.
 double gaussian_log_likelihood(const Vector& observation, const Vector& mean,
                                const Matrix& covariance);
 
 /// @brief Compute the sample autocorrelation of a scalar, equally spaced residual sequence.
 /// Uses centered lag products normalized by the full centered sum of squares.
 /// Long records with a large lag range use a zero-padded FFT. Short lag ranges
-/// use direct products.
+/// use direct products, with a guarded exact centered-product ratio for severe
+/// cancellation in records that span a wide exponent range.
 /// For a constant sequence the positive lag entries are zero by convention.
 /// @param residual Finite nonempty sequence ordered in time.
 /// @param max_lag Largest requested lag in [0, N).
@@ -115,13 +137,17 @@ double ljung_box_p_value(const Vector& residual, Eigen::Index max_lag, Eigen::In
 /// @brief Return the squared Mahalanobis norm of the innovation.
 /// @param residual Innovation vector in measurement coordinates.
 /// @param covariance Symmetric positive definite innovation covariance.
-/// @return Squared norm of the whitened residual.
+/// @return Squared norm of the whitened residual, including representable aggregate subnormal squares.
+/// @throws std::overflow_error If the diagnostic or whitened residual is not representable.
 double normalized_innovation_squared(const Vector& residual, const Matrix& covariance);
 
 /// @brief Evaluate the chi-square upper-tail probability.
 /// @param statistic Finite nonnegative test statistic.
 /// @param degrees_of_freedom Positive reference degrees of freedom.
 /// @return Probability that a chi-square variable is at least statistic.
+/// The extreme continued-fraction tail preserves subnormal outputs with
+/// exponent-separated reduction; bounded integer and half-integer shapes
+/// use their analytic recurrence here to improve rounding near the last probabilities.
 /// @throws std::invalid_argument If the statistic or degrees of freedom is invalid.
 /// @throws std::runtime_error If numerical evaluation of the tail fails.
 double chi_square_survival_probability(double statistic, Eigen::Index degrees_of_freedom);
@@ -148,6 +174,8 @@ ChiSquareConsistency innovation_consistency(const Vector& residual, const Matrix
 /// @brief Combine chi-square diagnostics from independent runs.
 /// @param runs Nonempty list of valid diagnostics from independent runs.
 /// @return Sum of statistics and degrees of freedom, with a recomputed upper-tail probability.
+/// The statistic is summed without order-dependent intermediate rounding.
+/// @throws std::overflow_error If the rounded total statistic or integer degrees of freedom overflow.
 ChiSquareConsistency
 aggregate_independent_consistency(const std::vector<ChiSquareConsistency>& runs);
 

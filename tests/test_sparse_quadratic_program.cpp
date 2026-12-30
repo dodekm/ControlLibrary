@@ -276,6 +276,48 @@ void test_dependent_active_rows_preserve_status() {
             "A singular failed correction must retain the ADMM iterate and budget status");
 }
 
+void test_ill_conditioned_unconstrained_factor_reuse() {
+    // H = D R D, R has eigenvalue delta along [1,-1]. Positive-definite
+    // but poorly conditioned correlated costs can stall the proximal iteration.
+    const double delta = std::ldexp(1.0, -32);
+    Matrix H(2, 2);
+    H << 64., 2. * (1. - delta), 2. * (1. - delta), 0.0625;
+    const PreparedSparseQuadraticProgram qp(H.sparseView(), Sparse(0, 2));
+    Vector warm;
+    for (double strength : {1., 0.5, -2.}) {
+        const Vector q = (Vector(2) << -8. * strength, 0.25 * strength).finished();
+        const Vector reference =
+            (Vector(2) << strength / (8. * delta), -4. * strength / delta).finished();
+        const auto result = qp.solve(q, {}, {}, warm);
+        require(result.status == NumericalStatus::success && result.iterations == 0 &&
+                    result.multipliers.size() == 0 && result.primal_residual == 0.,
+                "Unconstrained positive-definite QP needs no splitting iteration");
+        require(((result.primal - reference).array().abs() / reference.array().abs()).maxCoeff() < 1e-7 &&
+                    (H * result.primal + q).lpNorm<Eigen::Infinity>() <= 1e-5,
+                "Repeated scaled solves must recover the analytic weak-direction minimizer");
+        warm = result.primal;
+    }
+}
+
+void test_uncertified_unconstrained_candidate() {
+    Matrix H(2, 2);
+    H << 3., 1., 1., 2.;
+    const Vector q = (Vector(2) << 0.1, 0.123).finished();
+    QuadraticProgramOptions options;
+    options.absolute_tolerance = 1e-30;
+    options.relative_tolerance = 0.;
+    options.max_iterations = 1;
+    const auto result = PreparedSparseQuadraticProgram(H.sparseView(), Sparse(0, 2), options)
+                            .solve(q, {}, {});
+    // A platform that represents the residual exactly may accept at step zero.
+    // Otherwise an inaccurate direct estimate must not bypass the fallback budget.
+    require((result.status == NumericalStatus::success &&
+             result.dual_residual <= options.absolute_tolerance) ||
+                (result.status == NumericalStatus::max_iterations && result.iterations == 1 &&
+                 result.dual_residual > options.absolute_tolerance),
+            "Only certified direct candidates may bypass the proximal fallback");
+}
+
 void test_rejection() {
     const Sparse I = Matrix::Identity(3, 3).sparseView();
     Matrix P = Matrix::Identity(3, 3);
@@ -311,5 +353,7 @@ int main() {
     test_mixed_scale_constraint_residuals();
     test_active_set_correction_after_bound_changes();
     test_dependent_active_rows_preserve_status();
+    test_ill_conditioned_unconstrained_factor_reuse();
+    test_uncertified_unconstrained_candidate();
     test_rejection();
 }

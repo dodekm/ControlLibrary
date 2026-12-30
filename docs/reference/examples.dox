@@ -40,6 +40,57 @@
 /** @example nonlinear_tube_speed_control.cpp
  *  @brief Sampled speed control under bounded disturbances using a nonlinear tube.
  */
+/** @example covariance_intersection.cpp
+ *  @brief Fuse two uncertain survey estimates with unknown error cross-correlation.
+ */
+/** @example total_least_squares.cpp
+ *  @brief Calibration with uncertainty in both measured predictor and response.
+ */
+/** @example square_root_recursive_least_squares.cpp
+ *  @brief Sequential weighted laboratory calibration with square-root information factors.
+ */
+/** @example finite_horizon_gramians.cpp
+ *  @brief Finite-window reachability and observability of a sampled position/velocity integrator.
+ */
 /** @example robust_servo_design.cpp
  *  @brief Dynamic H-infinity output feedback for a servo with load and sensor disturbances.
+ */
+/** @example pid_tuning.cpp
+ *  @brief Model-based SIMC PI tuning of a hypothetical stable thermal time-delay process.
+ */
+/** @example feedback_linearization_consumer.cpp
+ *  @brief Pointwise input-output feedback linearization of a normalized scalar laboratory model.
+ */
+/** @example scalar_reference_governor_consumer.cpp
+ *  @brief Scalar reference admissibility for a supplied normalized thermal-process constraint set.
+ */
+/** @example smith_delay_predictor_consumer.cpp
+ *  @brief Sampled Smith output-delay prediction for a normalized scalar laboratory model with applied-input chronology.
+ */
+/** @example reference_prefilter_consumer.cpp
+ *  @brief Causal normalized scalar reference FIR with nominal ZVD tap factors and explicit initial history.
+ */
+/** @example fixed_gain_compensator_consumer.cpp
+ *  @brief Fixed DC gain lead and lag compensator design at two normalized complex response targets.
+ */
+/** @example scalar_set_membership_consumer.cpp
+ *  @brief Streaming scalar gain calibration using exact active bound comparisons and represented endpoint enclosures.
+ */
+/** @example page_cusum_consumer.cpp
+ *  @brief Two-sided fixed-baseline Page CUSUM with exact threshold comparisons and first-alarm latch.
+ */
+/** @example repetitive_compensator_consumer.cpp
+ *  @brief Sampled scalar period-memory repetitive compensation with exact update and clipping.
+ */
+/** @example yule_walker_consumer.cpp
+ *  @brief Numerical covariance-sequence AR fitting with exact represented reflection and residual checks.
+ */
+/** @example paired_extremum_seeking_consumer.cpp
+ *  @brief Bounded paired experimental finite-difference minimization with exact represented probe and move constraints.
+ */
+/** @example polynomial_endpoint_filter_consumer.cpp
+ *  @brief Causal uniform-window polynomial endpoint estimates with represented value and derivative rounding.
+ */
+/** @example hampel_filter_consumer.cpp
+ *  @brief Causal raw-history median/MAD replacement with exact represented threshold comparisons.
  */

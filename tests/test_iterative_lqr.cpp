@@ -2,6 +2,7 @@
 
 #include <Eigen/Cholesky>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -23,6 +24,489 @@ Matrix state_transition(double time) {
 
 Matrix input_transition(double time) {
     return (Matrix(2, 2) << 0.07, 0.15, 0.35 - 0.01 * time, -0.08).finished();
+}
+
+void test_fixed_parameter_derivative_paths() {
+    // At fixed p=0, sqrt(p) is a valid model value and its x/u partials
+    // are smooth; the unused parameter partial is undefined. The one-step
+    // scalar quadratic has the independent optimum u=-(1+sqrt(p))/2.
+    for (int mode = 0; mode < 14; ++mode) {
+        const bool ordinary = mode >= 8 && mode <= 10;
+        const bool valid = mode <= 2 || ordinary || mode == 13;
+        const bool analytic = mode == 1 || mode == 3 || mode == 5 || mode == 9 || mode == 13;
+        const bool joint = mode == 2 || mode == 4 || mode == 6 || mode == 10 ||
+                           mode == 11 || mode == 12 || mode == 13;
+        IterativeLqrProblem problem;
+        problem.horizon = 1;
+        problem.initial_state = Vector::Ones(1);
+        problem.parameters = Vector::Constant(1, ordinary ? 0.25 : 0.0);
+        problem.system = {1, 1, 1, 0, 1.0, {}, {}};
+        int values = 0, held = 0, jacobians = 0, joints = 0, stages = 0, terminals = 0;
+        const auto value_at = [&](const Vector& x, const Vector& u, const Vector& p) {
+            return Vector::Constant(1, mode == 7 && u(0) < 0.0 ? std::numeric_limits<double>::quiet_NaN()
+                                                               : x(0) + u(0) + std::sqrt(p(0)));
+        };
+        const auto jacobian_at = [&](const Vector& p) {
+            Matrix state = Matrix::Constant(1, 1, mode == 3 ? std::numeric_limits<double>::quiet_NaN() : 1.0);
+            Matrix input = Matrix::Constant(1, 1, mode == 4 ? std::numeric_limits<double>::infinity() : 1.0);
+            Matrix parameter = mode == 5 ? Matrix(1, 0) : mode == 6 ? Matrix::Zero(2, 1)
+                                            : Matrix::Constant(1, 1, mode == 1 ? std::numeric_limits<double>::quiet_NaN() : 0.5 / std::sqrt(p(0)));
+            return ModelJacobian{std::move(state), std::move(input), std::move(parameter)};
+        };
+        problem.system.transition.value = [&](double, const Vector& x, const Vector& u, const Vector& p) {
+            ++values;
+            if (p != problem.parameters)
+                ++held;
+            return value_at(x, u, p);
+        };
+        if (analytic)
+            problem.system.transition.jacobian = [&](double, const Vector&, const Vector&, const Vector& p) {
+                ++jacobians;
+                return jacobian_at(p);
+            };
+        if (joint)
+            problem.system.transition.joint = [&](double, const Vector& x, const Vector& u, const Vector& p) {
+                ++joints;
+                Vector value = value_at(x, u, p);
+                if (mode == 11)
+                    value = Vector::Zero(2);
+                if (mode == 12 || mode == 13)
+                    value.setConstant(std::numeric_limits<double>::quiet_NaN());
+                return ModelEvaluation{std::move(value), jacobian_at(p)};
+            };
+        problem.stage_cost = [&](double, const Vector&, const Vector& u) {
+            ++stages;
+            return IterativeLqrStageEvaluation{0.5 * u.squaredNorm(), Vector::Zero(1), u,
+                Matrix::Zero(1, 1), Matrix::Identity(1, 1), Matrix::Zero(1, 1)};
+        };
+        problem.terminal_cost = [&](double, const Vector& x) {
+            ++terminals;
+            return IterativeLqrTerminalEvaluation{0.5 * x.squaredNorm(), x, Matrix::Identity(1, 1)};
+        };
+        bool full_ok = true;
+        try {
+            (void)evaluate_model_jacobian(problem.system.transition,
+                {0.0, problem.initial_state, Vector::Zero(1), problem.parameters});
+        } catch (const std::invalid_argument&) {
+            full_ok = false;
+        }
+        require(full_ok == ordinary, "Public full model derivative remains strict in all declared blocks");
+        values = held = jacobians = joints = stages = terminals = 0;
+        IterativeLqrOptions options;
+        options.initial_regularization = 0.0;
+        options.gradient_tolerance = 1e-8;
+        options.maximum_iterations = 3;
+        const auto result = solve_iterative_lqr(problem, {}, options);
+        const double expected = ordinary ? 0.75 : 0.5;
+        if (valid) {
+            require(result.complete() && result.iterations == 1 &&
+                        std::abs(result.controls(0, 0) + expected) < 1e-9 &&
+                        std::abs(result.states(0, 1) - expected) < 1e-9 &&
+                        std::abs(result.objective - expected * expected) < 1e-9 &&
+                        result.gradient_norm < options.gradient_tolerance,
+                    "Fixed-parameter iLQR reaches the analytical optimum without an unused parameter partial");
+            require(values == (analytic || joint ? 2 : 10) && held == 0 &&
+                        jacobians == (analytic ? 2 : 0) && joints == (joint && !analytic ? 2 : 0) &&
+                        stages == 2 && terminals == 2,
+                    "No held probes; supplied analytic precedence and requested model callback counts preserved");
+        } else {
+            // Requested nonfinite derivatives or value/probe errors and any
+            // malformed supplied block shape are still invalid, including
+            // the unused parameter block's declared shape.
+            require(!result.complete() && result.status == NumericalStatus::numerical_failure &&
+                        result.iterations == 0 && result.controls(0, 0) == 0.0 && result.states(0, 1) == 1.0 &&
+                        values == (analytic || joint ? 1 : 5) && held == 0 &&
+                        jacobians == (analytic ? 1 : 0) && joints == (joint && !analytic ? 1 : 0) &&
+                        stages == 1 && terminals == 1,
+                    "Malformed shapes, requested derivatives and joint values still reject the derivative");
+        }
+    }
+}
+
+void test_fixed_parameter_probe_work() {
+    constexpr Eigen::Index horizon = 8;
+    constexpr double a = 0.9, b = 0.25;
+    for (Eigen::Index q : {0, 1, 16, 128}) {
+        IterativeLqrProblem problem;
+        problem.horizon = horizon;
+        problem.initial_state = Vector::Constant(1, 0.75);
+        problem.parameters = Vector::LinSpaced(q, 0.1, 0.2);
+        problem.system = {1, 1, q, 0, 0.25, {}, {}};
+        int values = 0, held = 0, stages = 0, terminals = 0;
+        problem.system.transition.value = [&](double, const Vector& x, const Vector& u, const Vector& p) {
+            ++values;
+            if (p != problem.parameters)
+                ++held;
+            return Vector::Constant(1, a * x(0) + b * u(0) + 0.001 * p.sum());
+        };
+        problem.stage_cost = [&](double, const Vector& x, const Vector& u) {
+            ++stages;
+            return IterativeLqrStageEvaluation{0.5 * (x.squaredNorm() + u.squaredNorm()), x, u,
+                Matrix::Identity(1, 1), Matrix::Identity(1, 1), Matrix::Zero(1, 1)};
+        };
+        problem.terminal_cost = [&](double, const Vector& x) {
+            ++terminals;
+            return IterativeLqrTerminalEvaluation{0.5 * x.squaredNorm(), x, Matrix::Identity(1, 1)};
+        };
+        // Independent condensed finite-horizon quadratic: x_k=offset+s^T U.
+        Matrix hessian = Matrix::Identity(horizon, horizon);
+        Vector linear = Vector::Zero(horizon), sensitivity = Vector::Zero(horizon);
+        double offset = 0.75;
+        for (Eigen::Index k = 0; k < horizon; ++k) {
+            hessian.noalias() += sensitivity * sensitivity.transpose();
+            linear.noalias() += sensitivity * offset;
+            sensitivity *= a;
+            sensitivity(k) += b;
+            offset = a * offset + 0.001 * problem.parameters.sum();
+        }
+        hessian.noalias() += sensitivity * sensitivity.transpose();
+        linear.noalias() += sensitivity * offset;
+        const Vector expected = hessian.llt().solve(-linear);
+        IterativeLqrOptions options;
+        options.initial_regularization = 0.0;
+        options.gradient_tolerance = 1e-8;
+        options.maximum_iterations = 3;
+        const auto result = solve_iterative_lqr(problem, {}, options);
+        require(result.complete() && result.iterations == 1 &&
+                    (result.controls.reshaped() - expected).stableNorm() < 1e-8 &&
+                    result.gradient_norm < options.gradient_tolerance,
+                "Fixed-parameter iLQR matches independent condensed quadratic");
+        require(values == 10 * horizon && held == 0 && stages == 2 * horizon && terminals == 2,
+                "Transition work independent of number of fixed parameters; 2*q probes per linearization omitted");
+    }
+}
+
+void test_cached_nominal_asymmetric_transition_derivative() {
+    // At u=center this nonnegative quadratic transition is stationary.
+    // The full objective has its global minimum exactly there, for every
+    // initial-state and parameter coordinate in this synthetic experiment.
+    constexpr double curvature = 0x1p35;
+    for (double center : {0.5, -0.5, 1.0, -1.0, 2.0, -2.0, 1.5, -1.5}) {
+        const double step = DifferentiationOptions{}.relative_step * std::max(1.0, std::abs(center));
+        const double a = center - (center - step), b = (center + step) - center;
+        if (std::abs(center) == 1.5)
+            require(a == b, "Symmetric-probe control fixture");
+        else
+            require(a != b && std::abs(curvature * (b - a)) > 1e-8,
+                    "Unequal rounded probes shift the quadratic secant beyond gradient tolerance");
+        for (double offset : {0.0, 0.125, -0.25}) {
+            for (int mode = 0; mode < 3; ++mode) {
+                IterativeLqrProblem problem;
+                problem.horizon = 1;
+                problem.initial_time = 0.5;
+                problem.initial_state = Vector::Constant(1, 0.25);
+                problem.parameters = Vector::Constant(1, -0.75);
+                problem.system = {1, 1, 1, 0, 1.0, {}, {}};
+                std::vector<std::array<double, 4>> value_trace, jacobian_trace, joint_trace;
+                int stage_calls = 0, terminal_calls = 0;
+                const auto value_at = [=](const Vector& u) {
+                    const double z = u(0) - center;
+                    return Vector::Constant(1, offset + curvature * z * z);
+                };
+                const auto exact_jacobian = [=](const Vector& u) {
+                    return ModelJacobian{Matrix::Zero(1, 1),
+                        Matrix::Constant(1, 1, 2.0 * curvature * (u(0) - center)), Matrix::Zero(1, 1)};
+                };
+                problem.system.transition.value = [&](double t, const Vector& x, const Vector& u, const Vector& p) {
+                    value_trace.push_back({t, x(0), u(0), p(0)});
+                    return value_at(u);
+                };
+                if (mode == 1)
+                    problem.system.transition.jacobian = [&](double t, const Vector& x, const Vector& u, const Vector& p) {
+                        jacobian_trace.push_back({t, x(0), u(0), p(0)});
+                        return exact_jacobian(u);
+                    };
+                if (mode == 2)
+                    problem.system.transition.joint = [&](double t, const Vector& x, const Vector& u, const Vector& p) {
+                        joint_trace.push_back({t, x(0), u(0), p(0)});
+                        return ModelEvaluation{value_at(u), exact_jacobian(u)};
+                    };
+                problem.stage_cost = [&](double, const Vector&, const Vector& u) {
+                    ++stage_calls;
+                    const double z = u(0) - center;
+                    return IterativeLqrStageEvaluation{0.5 * z * z, Vector::Zero(1), Vector::Constant(1, z),
+                        Matrix::Zero(1, 1), Matrix::Identity(1, 1), Matrix::Zero(1, 1)};
+                };
+                problem.terminal_cost = [&](double, const Vector& x) {
+                    ++terminal_calls;
+                    const double z = x(0) - offset + 1.0;
+                    return IterativeLqrTerminalEvaluation{0.5 * z * z, Vector::Constant(1, z), Matrix::Identity(1, 1)};
+                };
+                const TimedOperatingPoint nominal{0.5, problem.initial_state,
+                    Vector::Constant(1, center), problem.parameters};
+                const auto reference = evaluate_model_jacobian(problem.system.transition, nominal);
+                const auto reference_values = value_trace, reference_jacobian = jacobian_trace,
+                           reference_joint = joint_trace;
+                value_trace.clear();
+                jacobian_trace.clear();
+                joint_trace.clear();
+
+                IterativeLqrOptions options;
+                options.gradient_tolerance = 1e-8;
+                options.maximum_iterations = 1;
+                options.maximum_backtracking_steps = 3;
+                options.initial_regularization = 0.0;
+                const auto result = solve_iterative_lqr(problem, Matrix::Constant(1, 1, center), options);
+                require(std::abs(reference.jacobian.input(0, 0)) <= options.gradient_tolerance,
+                        "Public full derivative agrees with the exact stationary point");
+                require(result.complete() && result.iterations == 0 && result.controls(0, 0) == center &&
+                            result.states(0, 1) == offset && result.objective == 0.5 &&
+                            result.objective_history.size() == 1 &&
+                            result.control_gradient(0, 0) == reference.jacobian.input(0, 0),
+                        "iLQR numerical derivative reuses cached nominal value at the stationary trajectory");
+                require(stage_calls == 1 && terminal_calls == 1,
+                        "Do not spend trial rollouts at the stationary trajectory");
+                if (mode == 0) {
+                    require(value_trace.size() == 5 && reference_values.size() == 7 &&
+                                std::equal(value_trace.begin(), value_trace.end(), reference_values.begin()) &&
+                                jacobian_trace.empty() && joint_trace.empty(),
+                            "Exactly one rollout transition and four original requested probes; no nominal or held-parameter reevaluation");
+                } else {
+                    require(value_trace.size() == 1 &&
+                                value_trace.front() == std::array<double, 4>{0.5, 0.25, center, -0.75} &&
+                                jacobian_trace == reference_jacobian && joint_trace == reference_joint,
+                            "Preserve exact analytic and joint callback paths");
+                }
+            }
+        }
+    }
+}
+
+void test_feedback_slope_range_and_armijo_budget() {
+    const auto make = [](Eigen::Index horizon, double g, double h, double cubic = 0.,
+                         double offset = 0.) {
+        IterativeLqrProblem problem;
+        problem.horizon = horizon;
+        problem.initial_state = Vector::Zero(1);
+        problem.system.state_dimension = 1;
+        problem.system.input_dimension = 1;
+        problem.system.sample_time = 1.;
+        problem.system.transition.value = [](double,const Vector&,const Vector&,const Vector&) {
+            return Vector::Zero(1);
+        };
+        problem.system.transition.jacobian = [](double,const Vector&,const Vector&,const Vector&) {
+            return ModelJacobian{Matrix::Zero(1,1),Matrix::Zero(1,1),Matrix(1,0)};
+        };
+        problem.stage_cost = [=](double,const Vector&,const Vector& u) {
+            const double x = u(0), scaled_cubic = (cubic*x)*x;
+            return IterativeLqrStageEvaluation{
+                offset+(g+.5*h*x)*x+scaled_cubic*x, Vector::Zero(1),
+                Vector::Constant(1,g+h*x+3.*scaled_cubic),Matrix::Zero(1,1),
+                Matrix::Constant(1,1,h+6.*(cubic*x)),Matrix::Zero(1,1)};
+        };
+        problem.terminal_cost = [](double,const Vector&) {
+            return IterativeLqrTerminalEvaluation{0.,Vector::Zero(1),Matrix::Zero(1,1)};
+        };
+        return problem;
+    };
+    IterativeLqrOptions options;
+    options.initial_regularization = 0.;
+    options.maximum_regularization = 1.;
+    options.maximum_iterations = 1;
+    options.gradient_tolerance = 1e-12;
+    {
+        const auto result = solve_iterative_lqr(make(1,0x1p700,0x1p376),{},options);
+        require(result.complete() && result.iterations == 1 && result.gradient_norm == 0. &&
+                    result.controls(0,0) == -0x1p324 && result.objective == -0x1p1023 &&
+                    result.objective_history.size() == 2,
+                "An overflowing scalar slope does not prevent a finite exact quadratic optimum");
+        const auto sum = solve_iterative_lqr(make(4,0x1p699,0x1p376),{},options);
+        require(sum.complete() && sum.iterations == 1 && sum.gradient_norm == 0. &&
+                    (sum.controls.array() == -0x1p323).all() && sum.objective == -0x1p1023 &&
+                    sum.objective_history.size() == 2,
+                "A sum of individually finite stage slopes may overflow even for a finite optimum");
+        auto large = options;
+        large.armijo_constant = .4;
+        const auto endpoints = solve_iterative_lqr(make(3,0x1p700,0x1p376,0.,0x1p1022),{},large);
+        require(endpoints.complete() && (endpoints.controls.array() == -0x1p324).all() &&
+                    endpoints.objective == -3.*0x1p1022 && endpoints.objective_history.size() == 2 &&
+                    endpoints.objective_history[0] == 3.*0x1p1022,
+                "Exact Armijo demand and decrease above DBL_MAX remain comparable");
+    }
+    {
+        auto problem = make(1,0x1p700,0x1p376);
+        problem.system.input_dimension = 2;
+        problem.system.transition.jacobian = [](double,const Vector&,const Vector&,const Vector&) {
+            return ModelJacobian{Matrix::Zero(1,1),Matrix::Zero(1,2),Matrix(1,0)};
+        };
+        Matrix h(2,2); h << 1.,-2.,-2.,4.25;
+        Vector q(2); q << 0x1p511,-1.25*0x1p512;
+        problem.stage_cost = [=](double,const Vector&,const Vector& u) {
+            const double a = std::scalbn(u(0),-512), b = std::scalbn(u(1),-512);
+            const double c = a-2.*b;
+            const double value = std::scalbn(.5*c*c+.125*b*b+.5*a-1.25*b,1024);
+            return IterativeLqrStageEvaluation{value,Vector::Zero(1),h*u+q,
+                                               Matrix::Zero(1,1),h,Matrix::Zero(2,1)};
+        };
+        const auto result = solve_iterative_lqr(problem,{},options);
+        // H=[1,-2;-2,4.25] has exact Cholesky diagonal (1,.5).
+        // g^T d = (.75 - 1.25)*2^1024 = -2^1023 although one product overflows.
+        require(result.complete() && result.gradient_norm == 0. &&
+                    result.controls(0,0) == 1.5*0x1p512 && result.controls(1,0) == 0x1p512 &&
+                    result.objective == -0x1p1022 && result.objective_history.size() == 2,
+                "Opposite signed coupled products recover a finite descent slope");
+    }
+    {
+        auto problem = make(1,0x1p700,0x1p376);
+        problem.system.state_dimension = 48;
+        problem.initial_state = Vector::Zero(48);
+        problem.system.transition.value = [](double,const Vector&,const Vector&,const Vector&) {
+            return Vector::Zero(48);
+        };
+        problem.system.transition.jacobian = [](double,const Vector&,const Vector&,const Vector&) {
+            return ModelJacobian{Matrix::Zero(48,48),Matrix::Zero(48,1),Matrix(48,0)};
+        };
+        problem.stage_cost = [](double,const Vector&,const Vector& u) {
+            const double x = u(0);
+            return IterativeLqrStageEvaluation{(0x1p700+0x1p375*x)*x,Vector::Zero(48),
+                                               Vector::Constant(1,0x1p700+0x1p376*x),
+                                               Matrix::Zero(48,48),Matrix::Constant(1,1,0x1p376),
+                                               Matrix::Zero(1,48)};
+        };
+        problem.terminal_cost = [](double,const Vector&) {
+            return IterativeLqrTerminalEvaluation{0.,Vector::Zero(48),Matrix::Zero(48,48)};
+        };
+        const auto result = solve_iterative_lqr(problem,{},options);
+        require(result.complete() && result.gradient_norm == 0. &&
+                    result.controls(0,0) == -0x1p324 && result.objective == -0x1p1023 &&
+                    result.objective_history.size() == 2,
+                "The sparse-state backward sweep recovers its slope with the same policy");
+    }
+    {
+        auto problem = make(1,0x1p700,0x1p376);
+        auto backtrack = options;
+        backtrack.armijo_constant = .8;
+        backtrack.maximum_backtracking_steps = 3;
+        std::vector<double> attempted;
+        int transition_calls = 0, jacobian_calls = 0, terminal_calls = 0;
+        const auto stage = problem.stage_cost;
+        const auto transition = problem.system.transition.value;
+        const auto jacobian = problem.system.transition.jacobian;
+        const auto terminal = problem.terminal_cost;
+        problem.stage_cost = [&](double t,const Vector& x,const Vector& u) {
+            attempted.push_back(u(0)); return stage(t,x,u);
+        };
+        problem.system.transition.value = [&](double t,const Vector& x,const Vector& u,const Vector& p) {
+            ++transition_calls; return transition(t,x,u,p);
+        };
+        problem.system.transition.jacobian = [&](double t,const Vector& x,const Vector& u,const Vector& p) {
+            ++jacobian_calls; return jacobian(t,x,u,p);
+        };
+        problem.terminal_cost = [&](double t,const Vector& x) {
+            ++terminal_calls; return terminal(t,x);
+        };
+        const auto result = solve_iterative_lqr(problem,{},backtrack);
+        // Delta J = (alpha - alpha^2/2)*2^1024, demand = .8*alpha*2^1024:
+        // alpha=1 and 1/2 fail; 1/4 is the first acceptable step.
+        require(result.status == NumericalStatus::max_iterations && !result.first_input() &&
+                    result.iterations == 1 && result.controls(0,0) == -0x1p322 &&
+                    result.objective == -7.*0x1p1019 && result.objective_history.size() == 2 &&
+                    attempted == std::vector<double>{0.,-0x1p324,-0x1p323,-0x1p322} &&
+                    transition_calls == 4 && terminal_calls == 4 && jacobian_calls == 2,
+                "Scaled slope preserves actual Armijo rejection, quarter-step and callback budget");
+        backtrack.maximum_backtracking_steps = 2;
+        attempted.clear();
+        transition_calls = jacobian_calls = terminal_calls = 0;
+        const auto limited = solve_iterative_lqr(problem,{},backtrack);
+        require(limited.status == NumericalStatus::max_iterations && !limited.first_input() &&
+                    limited.controls(0,0) == 0. && limited.objective == 0. &&
+                    limited.objective_history.size() == 1 &&
+                    attempted == std::vector<double>{0.,-0x1p324,-0x1p323} &&
+                    transition_calls == 3 && terminal_calls == 3 && jacobian_calls == 1,
+                "Exhaustion retains the last accepted nominal trajectory without extra callbacks");
+    }
+    {
+        auto tiny = options;
+        tiny.gradient_tolerance = 0x1p-700;
+        tiny.maximum_backtracking_steps = 4;
+        const auto result = solve_iterative_lqr(make(1,0x1p-600,1.,0x1p1000),{},tiny);
+        require(result.status == NumericalStatus::max_iterations && !result.first_input() &&
+                    result.controls(0,0) == -0x1p-600 && result.objective == -0x1p-800 &&
+                    result.objective_history.size() == 2,
+                "A derivative product below binary64 range still permits verified nonlinear descent");
+        const auto flat = solve_iterative_lqr(make(1,0x1p-600,1.),{},tiny);
+        require(flat.status == NumericalStatus::max_iterations && !flat.first_input() &&
+                    flat.controls(0,0) == 0. && flat.objective == 0. && flat.objective_history.size() == 1,
+                "A tiny nonzero Armijo demand still rejects a non-decreasing rounded objective");
+    }
+    {
+        auto range = options;
+        range.maximum_backtracking_steps = 3;
+        // The unshifted three-stage full and half step totals exceed the
+        // physical objective range. The quarter-step total is representable.
+        const auto result = solve_iterative_lqr(make(3,0x1p700,0x1p376),{},range);
+        require(result.status == NumericalStatus::max_iterations && !result.first_input() &&
+                    (result.controls.array() == -0x1p322).all() && result.objective == -21.*0x1p1019 &&
+                    result.objective_history.size() == 2,
+                "An unrepresentable new objective is rejected despite a sufficient stage-wise decrease");
+    }
+}
+
+void test_objective_offsets_preserve_descent() {
+    // x[k+1]=u[k]. The last stage cost is
+    // 0.5*(x-1)^2+0.5*(u-2)^2, so the two relevant commands are exactly
+    // (1,2), independently of constant costs at other stages.
+    const auto make_problem = [](double offset, double terminal_offset, Eigen::Index horizon) {
+        IterativeLqrProblem problem;
+        problem.horizon = horizon;
+        problem.initial_state = Vector::Zero(1);
+        problem.system.state_dimension = 1;
+        problem.system.input_dimension = 1;
+        problem.system.sample_time = 1.;
+        problem.system.transition.value = [](double, const Vector&, const Vector& u, const Vector&) {
+            return u;
+        };
+        problem.system.transition.jacobian = [](double, const Vector&, const Vector&, const Vector&) {
+            return ModelJacobian{Matrix::Zero(1, 1), Matrix::Ones(1, 1), Matrix(1, 0)};
+        };
+        problem.stage_cost = [=](double time, const Vector& x, const Vector& u) {
+            if (time < static_cast<double>(horizon - 1)) {
+                return IterativeLqrStageEvaluation{
+                    offset, Vector::Zero(1), Vector::Zero(1), Matrix::Zero(1, 1),
+                    Matrix::Zero(1, 1), Matrix::Zero(1, 1)};
+            }
+            const double dx = x(0) - 1., du = u(0) - 2.;
+            return IterativeLqrStageEvaluation{
+                .5 * (dx * dx + du * du), Vector::Constant(1, dx), Vector::Constant(1, du),
+                Matrix::Ones(1, 1), Matrix::Ones(1, 1), Matrix::Zero(1, 1)};
+        };
+        problem.terminal_cost = [=](double, const Vector&) {
+            return IterativeLqrTerminalEvaluation{terminal_offset, Vector::Zero(1), Matrix::Zero(1, 1)};
+        };
+        return problem;
+    };
+
+    IterativeLqrOptions options;
+    options.initial_regularization = 0.;
+    options.maximum_iterations = 1;
+    options.gradient_tolerance = 1e-12;
+    for (double offset : {0., 0x1p60, -0x1p60}) {
+        for (double terminal : {0., -offset}) {
+            const auto result = solve_iterative_lqr(make_problem(offset, terminal, 2), {}, options);
+            require(result.complete() && result.iterations == 1 && result.gradient_norm == 0. &&
+                        result.controls(0, 0) == 1. && result.controls(0, 1) == 2.,
+                    "Constant objective offsets cannot prevent the exact quadratic descent");
+            const double expected = offset + terminal;
+            require(result.objective == expected && result.objective_history.size() == 2 &&
+                        result.objective_history[0] == expected + 2.5 &&
+                        result.objective_history[1] == expected,
+                    "Report the actual rounded stage and terminal objective sum");
+        }
+    }
+
+    // Two separately finite +offset terms overflow an ordinary partial sum,
+    // yet the terminal constant restores a representable aggregate.
+    const double peak = std::numeric_limits<double>::max();
+    const double offset = .75 * peak;
+    options.initial_regularization = 1e-8; // The earliest command is free.
+    options.gradient_tolerance = 1e-7;
+    const auto recovered = solve_iterative_lqr(make_problem(offset, -peak, 3), {}, options);
+    const double expected = offset - (peak - offset);
+    require(recovered.complete() && recovered.iterations == 1 &&
+                std::abs(recovered.controls(0, 1) - 1.) < 1e-7 &&
+                std::abs(recovered.controls(0, 2) - 2.) < 1e-7 &&
+                recovered.objective == expected && recovered.objective_history.size() == 2,
+            "An overflowing partial sum must not lose a finite objective and descent");
 }
 
 void test_coupled_time_varying_lqr() {
@@ -446,9 +930,11 @@ void test_backtracking_policy_slope() {
         trial(0, 1) = inputs(0, 1) + step * second_feedforward + (feedback * deviation)(0);
         return trial;
     };
-    Eigen::Index value_calls = 0, jacobian_calls = 0, joint_calls = 0;
-    problem.system.transition.value = [&](double, const Vector& x, const Vector& u, const Vector&) {
+    Eigen::Index value_calls = 0, jacobian_calls = 0, joint_calls = 0, held_calls = 0;
+    problem.system.transition.value = [&](double, const Vector& x, const Vector& u, const Vector& p) {
         ++value_calls;
+        if (p != problem.parameters)
+            ++held_calls;
         return transition(x, u(0));
     };
     IterativeLqrOptions options;
@@ -485,14 +971,16 @@ void test_backtracking_policy_slope() {
         if (mode == 2) {
             problem.system.transition.joint = {};
         }
-        value_calls = jacobian_calls = joint_calls = 0;
+        value_calls = jacobian_calls = joint_calls = held_calls = 0;
         const auto result = solve_iterative_lqr(problem, inputs, options);
         require(result.status == NumericalStatus::max_iterations && result.objective_history.size() == 2 &&
                     (result.controls - expected).stableNorm() < 2e-10,
                 "iLQR accepts the independent quarter step for each derivative mode");
-        require(value_calls == (mode == 2 ? 40 : 8) &&
+        // Eight rollout calls plus four linearizations with six requested
+        // state/input probes each; the fixed parameter is never perturbed.
+        require(value_calls == (mode == 2 ? 32 : 8) && held_calls == 0 &&
                     jacobian_calls == (mode == 0 ? 4 : 0) && joint_calls == (mode == 1 ? 4 : 0),
-                "Derivative modes retain their precedence and reuse each available nominal value");
+                "Derivative modes retain their precedence and reuse nominal values without held parameter probes");
     }
 }
 
@@ -564,17 +1052,172 @@ void test_sparse_state_jacobian_riccati_product() {
             "Finite-difference sparse state Jacobian matches the condensed quadratic");
 }
 
+
+void test_typed_nonfinite_trial_rollout() {
+    // Smooth positive-domain scalar examples with known interior optima.
+    // 0/1: log/sqrt transition, 2: sqrt stage cost, 3: sqrt terminal cost.
+    for (int place = 0; place < 4; ++place) {
+        const double target = place == 0 ? 0.1 : 0.25;
+        for (int helper = 0; helper < 3; ++helper) {
+            for (bool analytic : {false, true}) {
+                for (bool budget : {false, true}) {
+                    std::vector<double> traces[2];
+                    int invalid[2]{};
+                    IterativeLqrResult results[2];
+                    for (int adapter = 0; adapter < 2; ++adapter) {
+                        DifferentiableVectorMap map;
+                        const auto value = [&](const Vector& x) -> Vector {
+                            return Vector::Constant(1, place == 0 ? std::log(x(0) / target)
+                                                                  : std::sqrt(x(0)) - 0.5);
+                        };
+                        const auto derivative = [&](const Vector& x) -> Matrix {
+                            return Matrix::Constant(1, 1, place == 0 ? 1.0 / x(0)
+                                                                     : 0.5 / std::sqrt(x(0)));
+                        };
+                        map.value = value;
+                        if (helper == 0) map.jacobian = derivative;
+                        if (helper == 2) map.value_and_jacobian = [&](const Vector& x) {
+                            return ValueJacobian{value(x), derivative(x)};
+                        };
+                        const auto eval = [&](const Vector& x) -> ValueJacobian {
+                            try {
+                                return evaluate_jacobian(map, x);
+                            } catch (const NonfiniteEvaluation&) {
+                                ++invalid[adapter];
+                                if (adapter == 1) throw;
+                                const double nan = std::numeric_limits<double>::quiet_NaN();
+                                return {Vector::Constant(1, nan), Matrix::Constant(1, 1, nan)};
+                            }
+                        };
+                        IterativeLqrProblem problem = scalar_problem();
+                        problem.horizon = 1;
+                        problem.initial_state = Vector::Zero(1);
+                        problem.system.transition.value =
+                            [&](double, const Vector& x, const Vector& u, const Vector&) -> Vector {
+                                traces[adapter].insert(traces[adapter].end(), {0.0, x(0), u(0)});
+                                return place < 2 ? eval(u).value : u;
+                            };
+                        if (analytic) problem.system.transition.jacobian =
+                            [&](double, const Vector& x, const Vector& u, const Vector&) -> ModelJacobian {
+                                traces[adapter].insert(traces[adapter].end(), {3.0, x(0), u(0)});
+                                return {Matrix::Zero(1, 1),
+                                        place < 2 ? derivative(u) : Matrix::Ones(1, 1), Matrix(1, 0)};
+                            };
+                        problem.stage_cost = [&](double, const Vector& x, const Vector& u) {
+                            traces[adapter].insert(traces[adapter].end(), {1.0, x(0), u(0)});
+                            if (place == 2) {
+                                const auto z = eval(u);
+                                return IterativeLqrStageEvaluation{
+                                    0.5 * z.value.squaredNorm(), Vector::Zero(1), z.jacobian.transpose() * z.value,
+                                    Matrix::Zero(1, 1),
+                                    Matrix::Constant(1, 1, 0.125 / (u(0) * std::sqrt(u(0)))),
+                                    Matrix::Zero(1, 1)};
+                            }
+                            return IterativeLqrStageEvaluation{0.0, Vector::Zero(1), Vector::Zero(1),
+                                Matrix::Zero(1, 1), Matrix::Zero(1, 1), Matrix::Zero(1, 1)};
+                        };
+                        problem.terminal_cost = [&](double, const Vector& x) {
+                            traces[adapter].insert(traces[adapter].end(), {2.0, x(0)});
+                            if (place == 3) {
+                                const auto z = eval(x);
+                                return IterativeLqrTerminalEvaluation{
+                                    0.5 * z.value.squaredNorm(), z.jacobian.transpose() * z.value,
+                                    Matrix::Constant(1, 1, 0.125 / (x(0) * std::sqrt(x(0))))};
+                            }
+                            if (place == 2)
+                                return IterativeLqrTerminalEvaluation{0.0, Vector::Zero(1), Matrix::Zero(1, 1)};
+                            return IterativeLqrTerminalEvaluation{0.5 * x.squaredNorm(), x, Matrix::Ones(1, 1)};
+                        };
+                        IterativeLqrOptions options;
+                        if (budget) {
+                            options.maximum_iterations = 1;
+                            options.maximum_backtracking_steps = 1;
+                        }
+                        results[adapter] = solve_iterative_lqr(problem, Matrix::Constant(1, 1, 2.0), options);
+                    }
+                    const auto& a = results[0];
+                    const auto& b = results[1];
+                    require(invalid[0] > 0 && invalid[0] == invalid[1] && traces[0] == traces[1] &&
+                            a.status == b.status && a.iterations == b.iterations &&
+                            a.objective == b.objective && a.gradient_norm == b.gradient_norm &&
+                            a.states == b.states && a.controls == b.controls &&
+                            a.control_gradient == b.control_gradient &&
+                            a.objective_history == b.objective_history,
+                            "Typed nonfinite trial rollout must match returned NaN and callback chronology");
+                    require(budget ? (b.status == NumericalStatus::max_iterations && b.iterations == 1 &&
+                                      b.controls(0, 0) == 2.0 && b.objective_history.size() == 1 &&
+                                      invalid[1] == 1 && !b.first_input())
+                                   : (b.complete() && std::abs(b.controls(0, 0) - target) < 1e-6 &&
+                                      b.objective < 1e-12),
+                            "Domain-limited iLQR backtracking recovery or budget failed");
+                }
+            }
+        }
+    }
+
+    // Nominal typed failures and generic or malformed trial exceptions keep
+    // their documented behavior rather than being mistaken for domain rejection.
+    for (int mode = 0; mode < 5; ++mode) {
+        auto problem = scalar_problem();
+        problem.horizon = 1;
+        problem.initial_state = Vector::Zero(1);
+        int invalid = 0;
+        problem.system.transition.value = [&](double, const Vector&, const Vector& u, const Vector&) -> Vector {
+            if (u(0) <= 0.0) {
+                ++invalid;
+                if (mode == 1) throw std::invalid_argument("unrelated exception");
+                if (mode == 2) throw std::domain_error("user domain exception");
+                if (mode == 3) throw 17;
+                if (mode == 4) return Vector::Ones(2);
+            }
+            DifferentiableVectorMap map;
+            map.value = [](const Vector& x) { return Vector::Constant(1, std::log(x(0) / 0.1)); };
+            map.jacobian = [](const Vector& x) { return Matrix::Constant(1, 1, 1.0 / x(0)); };
+            return evaluate_jacobian(map, u).value;
+        };
+        problem.stage_cost = [](double, const Vector&, const Vector&) {
+            return IterativeLqrStageEvaluation{0.0, Vector::Zero(1), Vector::Zero(1),
+                Matrix::Zero(1, 1), Matrix::Zero(1, 1), Matrix::Zero(1, 1)};
+        };
+        problem.terminal_cost = [](double, const Vector& x) {
+            return IterativeLqrTerminalEvaluation{0.5 * x.squaredNorm(), x, Matrix::Ones(1, 1)};
+        };
+        problem.system.transition.jacobian = [](double, const Vector&, const Vector& u, const Vector&) {
+            return ModelJacobian{Matrix::Zero(1, 1), Matrix::Constant(1, 1, 1.0 / u(0)), Matrix(1, 0)};
+        };
+        bool propagated = false;
+        try {
+            (void)solve_iterative_lqr(problem, Matrix::Constant(1, 1, mode == 0 ? -1.0 : 2.0));
+        } catch (const NonfiniteEvaluation&) {
+            propagated = mode == 0;
+        } catch (const std::invalid_argument&) {
+            propagated = mode == 1 || mode == 4;
+        } catch (const std::domain_error&) {
+            propagated = mode == 2;
+        } catch (int value) {
+            propagated = mode == 3 && value == 17;
+        }
+        require(propagated && invalid == 1, "Nominal and unrelated trial exceptions must still propagate");
+    }
+}
+
 } // namespace
 
 int main() try {
+    test_fixed_parameter_derivative_paths();
+    test_fixed_parameter_probe_work();
+    test_cached_nominal_asymmetric_transition_derivative();
     test_backtracking_policy_slope();
+    test_feedback_slope_range_and_armijo_budget();
     test_sparse_state_jacobian_riccati_product();
     test_representable_grid();
+    test_objective_offsets_preserve_descent();
     test_coupled_time_varying_lqr();
     test_coupled_high_horizon_nonlinear_rollout();
     test_nonlinear_rollout_and_gradient();
     test_regularization_and_invalid_rollout();
     test_backtracking_after_nonfinite_trial();
+    test_typed_nonfinite_trial_rollout();
 } catch (const std::exception& error) {
     std::cerr << "iLQR test failure: " << error.what() << '\n';
     return 1;

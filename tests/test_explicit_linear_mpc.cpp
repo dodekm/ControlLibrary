@@ -78,6 +78,80 @@ void test_multistep_condensation() {
     }
 }
 
+void test_physical_state_certificate() {
+    // At horizon one the minimum-norm feasible command is -x/B when the
+    // state must cross zero. A large input map must not turn a 0.05 physical
+    // state error into an accepted small normalized QP constraint residual.
+    const double inf = std::numeric_limits<double>::infinity();
+    for (double gain : {1e6, 1e8, 1e10, 1e12}) {
+        auto model = scalar_model();
+        model.B(0, 0) = gain;
+        for (double sign : {-1., 1.}) {
+            const Vector lo = vec(sign < 0. ? 0. : -inf);
+            const Vector hi = vec(sign > 0. ? 0. : inf);
+            const ExplicitLinearMpc policy(model, one(0), one(1), one(0), 1,
+                                             vec(-inf), vec(inf), lo, hi);
+            const double x = sign * 0.05, reference = -x / gain;
+            const auto plan = policy.plan(vec(x));
+            check(plan.complete() && plan.command && plan.region_index,
+                  "A valid alternate region should be selected, not discarded");
+            near((*plan.command)(0) / reference, 1., 1e-8, "Analytical physical-bound command");
+            near(plan.states(0, 1), 0., 1e-9, "Actual state respects the physical limit");
+        }
+    }
+
+    auto model = scalar_model();
+    model.B(0, 0) = 1e8;
+    ParametricQuadraticProgramOptions budget;
+    budget.max_active_sets = 1;
+    const ExplicitLinearMpc partial(model, one(0), one(1), one(0), 1,
+                                     vec(-inf), vec(inf), vec(-inf), vec(0.), budget);
+    const auto rejected = partial.plan(vec(0.05));
+    check(rejected.status == NumericalStatus::max_iterations && !rejected.command &&
+              !rejected.region_index && rejected.states.size() == 0,
+          "The search may not exceed its preparation budget or expose a bad command");
+
+    model.B(0, 0) = 0.;
+    const ExplicitLinearMpc impossible(model, one(0), one(1), one(0), 1,
+                                        vec(-inf), vec(inf), vec(-inf), vec(0.));
+    const auto infeasible = impossible.plan(vec(0.05));
+    check(infeasible.status == NumericalStatus::infeasible && !infeasible.command,
+          "An exactly infeasible unactuated constraint preserves its status");
+}
+
+void test_rounded_rollout_certificate() {
+    // A^2 is exactly zero in real arithmetic. Sequential floating-point
+    // propagation of a large state may therefore disagree with its condensed
+    // map. Check against the same physical trajectory returned by an unbounded
+    // controller, not against an input-map-scaled residual.
+    const double inf = std::numeric_limits<double>::infinity();
+    Matrix A(2, 2);
+    A << 3., -9., 1., -3.;
+    check((A * A).isZero(0.), "Nilpotent reference");
+    const DiscreteStateSpace model{A, Matrix::Zero(2, 1), Matrix::Identity(2, 2),
+                                   Matrix::Zero(2, 1), 1.};
+    const Matrix zero = Matrix::Zero(2, 2);
+    const Vector lower = (Vector(2) << 0., -inf).finished();
+    const Vector upper = Vector::Constant(2, inf);
+    const LinearMpc rollout(model, zero, one(1.), zero, 2, vec(-inf), vec(inf));
+    const ExplicitLinearMpc policy(model, zero, one(1.), zero, 2,
+                                     vec(-inf), vec(inf), lower, upper);
+    for (int k : {0, 1, 7, 15, 16, 31}) {
+        const Vector initial = (Vector(2) << 0x1p40 + k * 0x1p-12, 0.).finished();
+        const auto unbounded = rollout.plan(initial);
+        check(unbounded.first_input() && unbounded.inputs.isZero(0.), "Zero-cost rollout");
+        const auto plan = policy.plan(initial);
+        if (unbounded.states(0, 2) < -1e-9) {
+            check(plan.status == NumericalStatus::tolerance_not_met && !plan.command &&
+                      !plan.region_index && plan.inputs.size() == 0 && plan.states.size() == 0,
+                  "No verified command when sequential rollout violates a bound");
+        } else {
+            check(plan.complete() && plan.command && plan.states(0, 2) >= -1e-9,
+                  "A physically feasible rollout remains accepted");
+        }
+    }
+}
+
 void test_reportable_cost_after_overflow() {
     const Matrix unit = one(1.0);
     const Vector limit = vec(1.0);
@@ -137,6 +211,8 @@ int main() {
     test_multistep_condensation();
     test_weight_scale();
     test_reportable_cost_after_overflow();
+    test_physical_state_certificate();
+    test_rounded_rollout_certificate();
     ExplicitLinearMpc explicit_mpc(scalar_model(), one(0), one(1), one(1), 1, vec(-0.5), vec(0.5));
     LinearMpc online_mpc(scalar_model(), one(0), one(1), one(1), 1, vec(-0.5), vec(0.5));
     check(explicit_mpc.preparation_status() == NumericalStatus::success &&

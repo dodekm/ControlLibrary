@@ -15,19 +15,23 @@ struct BoundaryValueProblem {
     TimedRhs dynamics;
     /// Residual evaluated with the initial and final states, returning one entry per state.
     std::function<Vector(const Vector&, const Vector&)> boundary_residual;
-    /// Start of the interval in seconds.
+    /// Finite start of the interval in seconds.
     double initial_time{0};
-    /// End of the interval in seconds, strictly greater than initial_time.
+    /// Finite end of the interval in seconds, strictly greater than initial_time.
+    /// A width outside binary64 range may be covered by finite integration steps.
     double final_time{1};
 };
 
 /// Integration and damped Newton settings for the shooting solve.
 struct BoundaryValueOptions {
-    /// Dormand-Prince options, with no events.
+    /// Dormand-Prince options, with no events and requested times within the closed interval.
     TimedOdeOptions integration;
     /// Absolute tolerance on the infinity norm of the boundary residual.
     double residual_tolerance{1e-8};
     /// Relative perturbation for the central-difference shooting Jacobian.
+    /// If rounding collapses a probe onto the center, use the next representable neighbor.
+    /// Unequal valid probes reuse the accepted boundary residual in the guarded
+    /// nonuniform three-point correction; no additional shot is required.
     double difference_step{1e-5};
     /// Maximum number of shooting iterations.
     int maximum_iterations{30};

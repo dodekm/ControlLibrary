@@ -283,15 +283,223 @@ void test_lead_response_at_extreme_scales() {
           "Lead preserves the phase contribution of adjacent time constants");
 }
 
+void test_close_lead_state_space_realization() {
+    const auto relative = [](double actual,double expected) {
+        return std::isfinite(actual) && std::abs(actual/expected-1.)<5e-15;
+    };
+    const auto close = [&](const LeadCompensator& lead,double difference) {
+        const auto model=lead.state_space();
+        const double w=-model.A(0,0);
+        // From the represented scalar realization, independent of the
+        // frequency_response implementation: B/(-A)=1, and w/(-A)=1.
+        const double quadrature=-(model.C(0,0)*(model.B(0,0)/w))*.5;
+        check(relative(-model.C(0,0),difference) &&
+                  relative(quadrature,difference*.5) &&
+                  relative(lead.response(w).imag(),difference*.5) &&
+                  relative(lead.response(-w).imag(),-difference*.5),
+              "Adjacent pole-zero realization retains the physical dynamic and phase contribution");
+        check(relative(model.D(0,0)+model.C(0,0)*(model.B(0,0)/w),lead.gain),
+              "Close lead realization remains consistent with DC gain to rounding resolution");
+    };
+    const LeadCompensator standard{1.5,std::nextafter(1.,2.),1.};
+    close(standard,0x1.8p-52);
+    close({0x1.8p500,std::nextafter(0x1p-500,1.),0x1p-500},0x1.8p448);
+    close({0x1.8p-1000,std::nextafter(1.,2.),1.},0x1.8p-1052);
+    const double pole=std::nextafter(2.,1.);
+    close({1.,2.,pole},(2.-pole)/pole);
+    const auto ss=standard.state_space();
+    check(relative(frequency_response(ss,1.)(0,0).imag(),0x1.8p-53),
+          "State-space evaluator retains the actual small quadrature component");
+
+    const double tiny=std::numeric_limits<double>::denorm_min();
+    const LeadCompensator half{0x1p-1023,std::nextafter(1.,2.),1.};
+    check(half.state_space().C(0,0)==0.&&half.response(1.).imag()==0.,
+          "A true half-denormal dynamic difference rounds to even zero");
+    const LeadCompensator above{std::nextafter(0x1p-1023,1.),std::nextafter(1.,2.),1.};
+    check(above.state_space().C(0,0)==-tiny,
+          "The adjacent representable dynamic difference above the half-denormal boundary survives");
+    auto ordinary=LeadCompensator{2.,4.,1.}.state_space();
+    check(ordinary.A(0,0)==-1.&&ordinary.B(0,0)==1.&&ordinary.C(0,0)==-6.&&ordinary.D(0,0)==8.,
+          "Ordinary lead realization coefficients unchanged");
+    ordinary=LeadCompensator{1.25,1.5,1.}.state_space();
+    check(ordinary.C(0,0)==-.625&&ordinary.D(0,0)==1.875,
+          "Moderate lead already accurate dynamic coefficient unchanged");
+    ordinary=LeadCompensator{1.5,1.,1.}.state_space();
+    check(ordinary.C(0,0)==0.&&ordinary.D(0,0)==1.5,"Pure gain keeps no dynamic contribution");
+    bool rejected=false;
+    try{(void)LeadCompensator{std::numeric_limits<double>::max(),2.,1.}.state_space();}
+    catch(const std::overflow_error&){rejected=true;}
+    check(rejected,"A truly unrepresentable high-frequency gain remains rejected");
+    rejected=false;
+    try{(void)LeadCompensator{1.,tiny,tiny}.state_space();}
+    catch(const std::overflow_error&){rejected=true;}
+    check(rejected,"A truly unrepresentable physical pole remains rejected");
+}
+
+void test_welch_flat_output_and_invariant_scale() {
+    // Prime, overlapping records exercise the same input FFT dispatch with
+    // both a zero output and a constant removed by detrending.
+    constexpr Eigen::Index length=257;
+    Vector input(3*length+5);
+    for(Eigen::Index i=0;i<input.size();++i)
+        input(i)=std::sin(0.14*i*i)+0.13*std::cos(0.19*i);
+    WelchFrequencyResponseOptions options;
+    options.segment_length=length;
+    options.overlap=length/2;
+    options.relative_input_power_floor=1e-10;
+    options.subtract_segment_mean=true;
+    const auto zero=estimate_frequency_response(input,Vector::Zero(input.size()),0.2,options);
+    const auto flat=estimate_frequency_response(input,Vector::Constant(input.size(),1e200),0.2,options);
+    check(zero.excited==flat.excited && zero.angular_frequencies==flat.angular_frequencies &&
+          zero.segments==flat.segments,"Flat and zero outputs preserve input excitation and grid");
+    bool any=false;
+    for(Eigen::Index k=0;k<zero.response.size();++k) {
+        if(zero.excited[k]) {
+            any=true;
+            check(zero.response(k)==Complex(0.0,0.0) && flat.response(k)==Complex(0.0,0.0) &&
+                  !std::signbit(zero.response(k).real()) && !std::signbit(zero.response(k).imag()) &&
+                  !std::signbit(flat.response(k).real()) && !std::signbit(flat.response(k).imag()) &&
+                  std::isnan(zero.coherence(k)) && std::isnan(flat.coherence(k)),
+                  "Excited flat-output bin has canonical zero response and undefined coherence");
+        } else {
+            check(std::isnan(zero.response(k).real()) && std::isnan(flat.response(k).imag()) &&
+                  std::isnan(zero.coherence(k)) && std::isnan(flat.coherence(k)),"Unexcited flat bin remains undefined");
+        }
+    }
+    check(any,"Flat output does not erase input excitation");
+    // The full scale ratio may be extreme, but a power-of-two response is
+    // representable in both directions. Preserve phase and coherence.
+    Vector pulse(16);
+    for(Eigen::Index i=0;i<pulse.size();++i) pulse(i)=i%2 ? -1.0:1.0;
+    options.segment_length=8;
+    options.overlap=0;
+    options.window=WelchWindow::rectangular;
+    for(double gain : {0x1p1000,0x1p-1000}) {
+        const auto x=(gain>1.0 ? 0x1p-500 : 0x1p500)*pulse;
+        const auto y=(gain>1.0 ? 0x1p500 : 0x1p-500)*pulse;
+        const auto estimate=estimate_frequency_response(x,y,0.1,options);
+        check(estimate.excited[4] && estimate.response(4).real()/gain==1.0 &&
+              estimate.response(4).imag()==0.0 && std::abs(estimate.coherence(4)-1.0)<1e-14,
+              "Cached Welch scaling retains extreme representable power-of-two gain");
+    }
+}
+
+void test_welch_wide_spectral_powers() {
+    WelchFrequencyResponseOptions options;
+    options.segment_length=2;
+    options.overlap=0;
+    options.window=WelchWindow::rectangular;
+    options.subtract_segment_mean=false;
+    options.relative_input_power_floor=0.;
+    // Independent two-point DFTs: [1,1] excites DC, [h,-h]
+    // excites Nyquist with amplitude 2h, so the exact H1 gain is 2.
+    const double h=0x1p-600;
+    Vector input(4),output(4);
+    input<<1.,1.,h,-h;
+    output=2.*input;
+    const auto weak=estimate_frequency_response(input,output,1.,options);
+    check(weak.excited[1] && weak.response(1)==Complex(2.,0.) && weak.coherence(1)==1.,
+          "Welch detects positive spectral power below the binary64 square range");
+    options.relative_input_power_floor=1e-12;
+    const auto masked=estimate_frequency_response(input,output,1.,options);
+    check(masked.excited[0] && !masked.excited[1] && std::isnan(masked.response(1).real()),
+          "Wide Welch preserves a positive relative excitation threshold");
+
+    input<<1.,1.,1.,-1.;
+    output<<1.,1.,h,-h;
+    const auto weak_output=estimate_frequency_response(input,output,1.,options);
+    check(weak_output.excited[1] && weak_output.response(1)==Complex(h,0.) &&
+          weak_output.coherence(1)==1.,
+          "Welch coherence retains a nonzero output spectrum whose squared power underflows");
+
+    options.relative_input_power_floor=0.;
+    // This dynamic span would underflow even the normalized amplitude
+    // of the second segment if its FFT used the first segment's scale.
+    for(double tiny : {0x1p-1000,std::numeric_limits<double>::denorm_min()}) {
+        input<<0x1p1000,0x1p1000,tiny,-tiny;
+        const auto local=estimate_frequency_response(input,input,1.,options);
+        check(local.excited[0] && local.excited[1] &&
+              local.response(1)==Complex(1.,0.) && local.coherence(1)==1.,
+              "Welch preserves a locally excited segment across a wide dynamic span");
+        const auto flat=estimate_frequency_response(input,Vector::Zero(4),1.,options);
+        check(flat.excited[1] && flat.response(1)==Complex(0.,0.) &&
+              !std::signbit(flat.response(1).real()) && !std::signbit(flat.response(1).imag()) &&
+              std::isnan(flat.coherence(1)),
+              "Wide Welch preserves flat-output zero response and undefined coherence");
+    }
+
+    // The true input power ratio is 2^-1000, and excitation uses strict >.
+    input<<1.,1.,0x1p-500,-0x1p-500;
+    for(double floor : {std::nextafter(0x1p-1000,0.),0x1p-1000,
+                        std::nextafter(0x1p-1000,1.)}) {
+        options.relative_input_power_floor=floor;
+        const auto result=estimate_frequency_response(input,input,1.,options);
+        check(result.excited[1]==(floor<0x1p-1000),
+              "Wide Welch retains strict relative power boundary");
+    }
+    input<<1.,1.,0x1p-537,-0x1p-537;
+    options.relative_input_power_floor=std::numeric_limits<double>::denorm_min();
+    check(!estimate_frequency_response(input,input,1.,options).excited[1],
+          "Wide Welch compares the smallest positive relative floor without rounding it to zero");
+    options.relative_input_power_floor=0.;
+    check(estimate_frequency_response(input,input,1.,options).excited[1],
+          "Zero floor accepts the smallest positive relative power");
+
+    // Four-point DFT oracle with two weak segments and different phase/gain
+    // relationships. U=(2h,4h), Y=(-4ih,4ih) at k=1; cross=8ih^2,
+    // input power=20h^2, output power=32h^2, H1=.4i, coherence=.1.
+    options.segment_length=4;
+    Vector x(12),y(12);
+    const double t=0x1p-700,H=0x1p700;
+    x<<H,H,H,H,t,0.,-t,0.,2.*t,0.,-2.*t,0.;
+    y<<H,H,H,H,0.,2.*t,0.,-2.*t,0.,-2.*t,0.,2.*t;
+    const auto phase=estimate_frequency_response(x,y,1.,options);
+    check(phase.excited[1], "Wide Welch retains weak phase-bearing excitation");
+    near(phase.response(1),Complex(0.,.4),2e-15,"Wide Welch averages physical cross spectra");
+    near(phase.coherence(1),.1,2e-15,"Wide Welch coherence averages physical auto spectra");
+
+    // Mean-subtracted strong Nyquist and weak interior tone remain distinct.
+    x.head(4)<<H,-H,H,-H;
+    y=2.*x;
+    options.subtract_segment_mean=true;
+    const auto detrended=estimate_frequency_response(x,y,1.,options);
+    check(!detrended.excited[0] && detrended.excited[1] && detrended.excited[2] &&
+          detrended.response(1)==Complex(2.,0.) && detrended.coherence(1)==1.,
+          "Locally normalized detrended spectra retain weak and strong modes");
+
+    // Cancellation after a strong, weak, opposite-strong sequence must
+    // retain the small represented H1 cross contribution (not just powers).
+    options.segment_length=2;options.subtract_segment_mean=false;
+    const double r=0x1p-450;
+    Vector cancel_x(6),cancel_y(6);
+    cancel_x<<1.,-1.,r,-r,1.,-1.;
+    cancel_y<<1.,-1.,r,-r,-1.,1.;
+    const auto cancel=estimate_frequency_response(cancel_x,cancel_y,1.,options);
+    check(cancel.excited[1] && cancel.response(1)==Complex(0x1p-901,0.),
+          "Wide compensated cross spectrum preserves a small tail after cancellation");
+
+    // A genuinely nonrepresentable ratio must still fail explicitly.
+    options.segment_length=2;options.subtract_segment_mean=false;
+    input<<1.,1.,0x1p-1000,-0x1p-1000;
+    output<<1.,1.,0x1p1000,-0x1p1000;
+    bool overflow=false;
+    try{(void)estimate_frequency_response(input,output,1.,options);}
+    catch(const std::overflow_error&){overflow=true;}
+    check(overflow,"Wide Welch rejects a physical response outside binary64");
+}
+
 } // namespace
 
 int main() {
     test_known_gain_and_delay();
     test_coherence_and_missing_excitation();
     test_welch_offsets_and_complete_segments();
+    test_welch_flat_output_and_invariant_scale();
+    test_welch_wide_spectral_powers();
     test_large_prime_factor_welch();
     test_large_radix_weak_output_preserves_native_answer();
     test_large_radix_excitation_threshold();
     test_lead_compensation();
     test_lead_response_at_extreme_scales();
+    test_close_lead_state_space_realization();
 }

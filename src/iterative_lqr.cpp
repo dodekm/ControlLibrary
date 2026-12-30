@@ -1,6 +1,7 @@
 #include <control_library/iterative_lqr.hpp>
 
 #include "differentiable_models_internal.hpp"
+#include "quadratic_cost_accumulator.hpp"
 #include <Eigen/Cholesky>
 #include <Eigen/SparseCore>
 #include <algorithm>
@@ -19,10 +20,14 @@ struct Trajectory {
     double objective{0.0};
 };
 
+using CostSum = detail::QuadraticCostAccumulator;
+
 struct Direction {
     Matrix feedforward;
     std::vector<Matrix> feedback;
     double slope{0.0};
+    bool scaled_slope_needed{false};
+    CostSum::Scaled scaled_slope{};
 };
 
 bool positive_finite(double value) {
@@ -133,7 +138,6 @@ std::optional<Trajectory> rollout(const IterativeLqrProblem& problem, const Matr
         if (!valid_stage(stage, n, m)) {
             return std::nullopt;
         }
-        trial.objective += stage.value;
         trial.stages.push_back(std::move(stage));
         const Vector next = problem.system.transition.value(time, state, input, problem.parameters);
         if (next.size() != n) {
@@ -150,8 +154,7 @@ std::optional<Trajectory> rollout(const IterativeLqrProblem& problem, const Matr
         terminal.hessian.cols() != n) {
         throw std::invalid_argument("Invalid iterative LQR terminal derivative dimensions");
     }
-    trial.objective += terminal.value;
-    if (!std::isfinite(trial.objective) || !terminal.gradient.allFinite() ||
+    if (!std::isfinite(terminal.value) || !terminal.gradient.allFinite() ||
         !terminal.hessian.allFinite()) {
         return std::nullopt;
     }
@@ -160,6 +163,108 @@ std::optional<Trajectory> rollout(const IterativeLqrProblem& problem, const Matr
     }
     trial.terminal = std::move(terminal);
     return trial;
+}
+
+void add_cost(CostSum& sum, double value) {
+    if (value != 0.) {
+        sum.add(CostSum::split(value), CostSum::split(1.), 1., false);
+    }
+}
+
+// Report the once-rounded sum of the actual callback values. This is only
+// needed for the initial and accepted trajectories, not rejected trials.
+double trajectory_objective(const Trajectory& trajectory) {
+    CostSum sum;
+    for (const auto& stage : trajectory.stages) {
+        add_cost(sum, stage.value);
+    }
+    add_cost(sum, trajectory.terminal.value);
+    return sum.finish();
+}
+
+bool sufficient_decrease(const Trajectory& nominal, const Trajectory& trial, double required) {
+    if (!(required >= 0.) || !std::isfinite(required)) {
+        return false;
+    }
+    // Compare the actual stage-wise decrease with the Armijo requirement.
+    // Subtracting separately rounded objective totals would discard descent
+    // below the ULP of a large constant offset.
+    double margin = -required;
+    double magnitude = required;
+    double terms = 2.;
+    const auto subtract = [&](double before, double after) {
+        if (before != after) {
+            margin += before - after;
+            magnitude += std::abs(before) + std::abs(after);
+            terms += 2.;
+        }
+    };
+    for (std::size_t k = 0; k < nominal.stages.size(); ++k) {
+        subtract(nominal.stages[k].value, trial.stages[k].value);
+    }
+    subtract(nominal.terminal.value, trial.terminal.value);
+    // Keep the common case inexpensive, but reserve enough error for both
+    // differences and reductions, including subnormal arithmetic.
+    constexpr double epsilon = std::numeric_limits<double>::epsilon();
+    constexpr double smallest = std::numeric_limits<double>::denorm_min();
+    const double bound = 16. * terms * epsilon * magnitude + 16. * terms * smallest;
+    if (terms * epsilon < .125 && std::isfinite(margin) && std::isfinite(bound)) {
+        if (margin > bound) {
+            return true;
+        }
+        if (margin < -bound) {
+            return false;
+        }
+    }
+
+    CostSum exact;
+    add_cost(exact, -required);
+    const auto subtract_exact = [&](double before, double after) {
+        if (before != after) {
+            add_cost(exact, before);
+            add_cost(exact, -after);
+        }
+    };
+    for (std::size_t k = 0; k < nominal.stages.size(); ++k) {
+        subtract_exact(nominal.stages[k].value, trial.stages[k].value);
+    }
+    subtract_exact(nominal.terminal.value, trial.terminal.value);
+    const double sign = exact.finish_scaled().fraction;
+    // The decrease itself must remain strict if the Armijo requirement
+    // rounded all the way to zero.
+    return required == 0. ? sign > 0. : sign >= 0.;
+}
+
+// An Armijo demand can exceed binary64 even when the two objective totals
+// and their actual stage-wise decrease are valid. Keep its nonzero signed
+// product in the existing exact margin accumulator instead of rounding it
+// before the comparison. The scaled slope is a rounded binary significand
+// with its separately retained exponent.
+bool sufficient_decrease_scaled(const Trajectory& nominal, const Trajectory& trial,
+                                CostSum::Scaled slope, double armijo, double step) {
+    if (!(slope.fraction < 0.0)) return false;
+    int ae = 0, se = 0;
+    std::frexp(armijo, &ae);
+    std::frexp(step, &se);
+    if (slope.exponent + ae + se <= -1074) {
+        // Every callback value is binary64. Any strictly positive exact sum
+        // of their differences is at least denorm_min, hence exceeds demand.
+        return sufficient_decrease(nominal, trial, 0.0);
+    }
+    CostSum margin;
+    auto factor = CostSum::split(slope.fraction);
+    factor.exponent += slope.exponent;
+    margin.add(factor, CostSum::split(armijo), step, false);
+    const auto subtract = [&](double before, double after) {
+        if (before != after) {
+            add_cost(margin, before);
+            add_cost(margin, -after);
+        }
+    };
+    for (std::size_t k = 0; k < nominal.stages.size(); ++k)
+        subtract(nominal.stages[k].value, trial.stages[k].value);
+    subtract(nominal.terminal.value, trial.terminal.value);
+    return margin.finish_scaled().fraction >= 0.0;
 }
 
 struct Linearization {
@@ -183,8 +288,8 @@ std::optional<Derivatives> differentiate(const IterativeLqrProblem& problem,
             point.time = node_time(problem, k);
             point.state = nominal.states.col(k);
             point.input = nominal.controls.col(k);
-            auto jacobian = detail::jacobian_at_known_value(problem.system.transition, point,
-                                                          problem.system.state_dimension);
+            auto jacobian = detail::state_input_jacobian_at_known_value(
+                problem.system.transition, point, nominal.states.col(k + 1));
             derivatives.dynamics.push_back({std::move(jacobian.state), std::move(jacobian.input)});
         } catch (const std::invalid_argument&) {
             // The common differentiator raises invalid_argument on unusable
@@ -239,7 +344,8 @@ std::vector<SparseState> sparse_transitions(const Derivatives& derivatives, Eige
 template <bool SparseSweep>
 std::optional<Direction> backward_pass(const Trajectory& nominal, const Derivatives& derivatives,
                                        double regularization,
-                                       const std::vector<SparseState>& sparse_states) {
+                                       const std::vector<SparseState>& sparse_states,
+                                       CostSum* exact_slope = nullptr) {
     const Eigen::Index horizon = nominal.controls.cols();
     const Eigen::Index n = nominal.states.rows(), m = nominal.controls.rows();
     Direction direction{Matrix(m, horizon),
@@ -251,6 +357,9 @@ std::optional<Direction> backward_pass(const Trajectory& nominal, const Derivati
     Matrix transposed_propagation;
     Vector q_u(m), next_gradient(n);
     Eigen::LLT<Matrix> factorization;
+    // The usual sweep has no exact-accumulator storage or per-product work.
+    // Replaying the same backward arithmetic is needed only if the
+    // representable stage or aggregate slope loses floating-point range.
     for (Eigen::Index k = horizon; k-- > 0;) {
         const auto i = static_cast<std::size_t>(k);
         const auto& stage = nominal.stages[i];
@@ -293,7 +402,21 @@ std::optional<Direction> backward_pass(const Trajectory& nominal, const Derivati
         }
         // The value-gradient recursion is the adjoint along the feedback
         // policy. Its first variation telescopes to these stage terms.
-        direction.slope += q_u.dot(feedforward);
+        if (exact_slope) {
+            for (Eigen::Index j = 0; j < m; ++j)
+                if (q_u(j) != 0.0 && feedforward(j) != 0.0)
+                    exact_slope->add(CostSum::split(q_u(j)), CostSum::split(feedforward(j)),
+                                    1.0, false);
+        } else {
+            const double stage_slope = q_u.dot(feedforward);
+            const double next_slope = direction.slope + stage_slope;
+            if ((!std::isnormal(stage_slope) &&
+                 (stage_slope != 0.0 || ((q_u.array() != 0.0).any() &&
+                                          (feedforward.array() != 0.0).any()))) ||
+                (!std::isnormal(next_slope) && (stage_slope != 0.0 || direction.slope != 0.0)))
+                direction.scaled_slope_needed = true;
+            direction.slope = next_slope;
+        }
         if (k != 0) {
             next_gradient = stage.state_gradient;
             next_gradient.noalias() += A.transpose() * value_x;
@@ -326,6 +449,10 @@ std::optional<Direction> backward_pass(const Trajectory& nominal, const Derivati
                 next_curvature.col(j).head(j) = next_curvature.row(j).head(j).transpose();
             value_xx.swap(next_curvature);
         }
+    }
+    if (exact_slope) {
+        direction.scaled_slope_needed = true;
+        direction.scaled_slope = exact_slope->finish_scaled();
     }
     return direction;
 }
@@ -361,6 +488,10 @@ IterativeLqrResult solve_iterative_lqr(const IterativeLqrProblem& problem,
     if (!nominal) {
         return result;
     }
+    nominal->objective = trajectory_objective(*nominal);
+    if (!std::isfinite(nominal->objective)) {
+        return result;
+    }
     auto derivatives = differentiate(problem, *nominal);
     const auto finish = [&] {
         result.states = std::move(nominal->states);
@@ -385,20 +516,54 @@ IterativeLqrResult solve_iterative_lqr(const IterativeLqrProblem& problem,
             sparse_states = sparse_transitions(*derivatives, problem.system.state_dimension);
             prepare_sparse = false;
         }
-        const auto direction = sparse_states.empty()
+        auto direction = sparse_states.empty()
             ? backward_pass<false>(*nominal, *derivatives, regularization, sparse_states)
             : backward_pass<true>(*nominal, *derivatives, regularization, sparse_states);
+        if (direction && direction->scaled_slope_needed) {
+            // No callbacks, nominal modifications, or iteration-budget
+            // changes: reconstruct the same policy with the signed binary
+            // products kept in a scaled exact sum.
+            CostSum exact_slope;
+            direction = sparse_states.empty()
+                ? backward_pass<false>(*nominal, *derivatives, regularization, sparse_states, &exact_slope)
+                : backward_pass<true>(*nominal, *derivatives, regularization, sparse_states, &exact_slope);
+        }
         bool accepted = false;
         if (direction) {
             const double slope = direction->slope;
-            if (std::isfinite(slope) && slope < 0.0) {
+            const bool descent = direction->scaled_slope_needed
+                ? direction->scaled_slope.fraction < 0.0 : std::isfinite(slope) && slope < 0.0;
+            if (descent) {
                 double step = 1.0;
                 for (Eigen::Index line = 0; line < options.maximum_backtracking_steps && step > 0.0;
                      ++line, step *= 0.5) {
-                    auto trial = rollout(problem, nominal->controls, &*nominal, &*direction, step);
-                    if (!trial || !(trial->objective < nominal->objective) ||
-                        !(trial->objective <=
-                          nominal->objective + options.armijo_constant * step * slope)) {
+                    auto trial = [&]() -> std::optional<Trajectory> {
+                        try {
+                            return rollout(problem, nominal->controls, &*nominal, &*direction, step);
+                        } catch (const NonfiniteEvaluation&) {
+                            // Differentiated costs or transitions can report
+                            // nonfinite values through this typed exception.
+                            // Reject only the provisional rollout, just like
+                            // an explicitly nonfinite returned value.
+                            return std::nullopt;
+                        }
+                    }();
+                    if (!trial) continue;
+                    bool decrease;
+                    const double required = -options.armijo_constant * step * slope;
+                    if (direction->scaled_slope_needed || !std::isnormal(required) ||
+                        !std::isnormal(options.armijo_constant * step)) {
+                        auto scaled = direction->scaled_slope;
+                        if (!direction->scaled_slope_needed)
+                            scaled.fraction = std::frexp(slope, &scaled.exponent);
+                        decrease = sufficient_decrease_scaled(*nominal, *trial, scaled,
+                                                              options.armijo_constant, step);
+                    } else {
+                        decrease = sufficient_decrease(*nominal, *trial, required);
+                    }
+                    if (!decrease) continue;
+                    trial->objective = trajectory_objective(*trial);
+                    if (!std::isfinite(trial->objective)) {
                         continue;
                     }
                     auto updated = differentiate(problem, *trial);

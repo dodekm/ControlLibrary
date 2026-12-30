@@ -52,6 +52,9 @@ unregularized least-squares problem can square its condition number.
 - With defaults `maximum_iterations = 100`, `relative_tolerance = 1e-8`,
   `absolute_tolerance = 0`, success requires a fresh evaluation satisfying
   `||b - A x||₂ <= max(absolute_tolerance, relative_tolerance * ||b||₂)`.
+  When a stopping bound or RHS norm is subnormal, compare exponent-separated
+  norms and bounds before rounding them into the diagnostic binary64 norm.
+  Thus equal rounded diagnostics do not imply that the tolerance was met.
   The absolute tolerance has the units of the right-hand side. Choose it
   explicitly for a zero or noisy right-hand side. A small residual is not a
   bound on relative solution error independent of conditioning.
@@ -60,9 +63,13 @@ unregularized least-squares problem can square its condition number.
   `A = 1`, `b = 1` and `x₀ = 2^60`. In double precision the first iterate is
   zero and its recursive residual is zero, yet the true residual is one. The
   next step after restart reaches one. This is a simple restart policy, not
-  a general error-bound estimator. Extreme inner products use an exponent-scaled
-  fallback for ratios; vector updates, step sizes, norms and thresholds must
-  still be representable in double precision.
+  a general error-bound estimator. Extreme inner products and step or recurrence
+  coefficients use exponent-scaled fallbacks. A coefficient need not itself be
+  representable as a nonzero finite double: scaled affine updates can recover
+  finite vector entries when the separate coefficient or product overflows or
+  underflows. For example, the focused range tests use step coefficients
+  `2^1025` and `2^-1200`. Unresolved vector updates, recomputed residuals or
+  nonfinite stopping bounds still report arithmetic failure.
 - A zero iteration budget checks only the initial guess. Invalid options, missing
   operator, empty right-hand side, inconsistent dimensions or nonfinite input
   data throw `std::invalid_argument`. The budget must allow `2 * maximum_iterations + 1`

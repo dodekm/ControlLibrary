@@ -21,7 +21,7 @@ enum class HeldInputIntegrator {
 struct HeldInputIntegrationOptions {
     HeldInputIntegrator method{HeldInputIntegrator::rk4}; ///< Method for state and cost integration.
     Eigen::Index maximum_newton_iterations{16}; ///< Nonlinear iteration budget per implicit substep.
-    /// Residual tolerance relative to the larger state/increment scale and one.
+    /// Residual tolerance per component, scaled by the maximum of one, its states and increment magnitudes.
     double newton_tolerance{1e-10};
 };
 

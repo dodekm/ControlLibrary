@@ -10,9 +10,34 @@ The zero-mean Gaussian noises are white, mutually independent, and independent o
 
 ## Scaled transform
 
-For state dimension \(n\), choose \(c=\alpha^2(n+\kappa)\) and generate the central point \(\hat x\) and paired points \(\hat x\pm\sqrt c\,L_i\), where \(L_i\) is the \(i\)-th column of a root satisfying \(LL^\mathsf{T}=P\). The outer weights are \(1/(2c)\). The central mean weight is \(1-n/c\), and the central covariance weight adds \(1-\alpha^2+\beta\) to that mean weight. The defaults are \(\alpha=1\), \(\beta=2\), and \(\kappa=0\). With these settings the central mean weight is zero. Smaller values of \(\alpha\) sample more locally and increase the magnitude of the weights. [Julier and Uhlmann, *Unscented Filtering and Nonlinear Estimation*, Section V and Appendix V](https://doi.org/10.1109/JPROC.2003.823141), [van der Merwe and Wan, *Sigma-Point Kalman Filters for Integrated Navigation*, Appendix A](https://automatica.dei.unipd.it/old/tl_files/utenti/lucaschenato/Classes/PSC10_11/Sigma-Point-Kalman-Filter_UKF.pdf).
+For state dimension \(n\), choose \(c=\alpha^2(n+\kappa)\) and generate the central point \(\hat x\) and paired points \(\hat x\pm\sqrt c\,L_i\), where \(L_i\) is the \(i\)-th column of a root satisfying \(LL^\mathsf{T}=P\). The outer weights are \(1/(2c)\). The central mean weight is \(1-n/c\), and the central covariance weight adds \(1-\alpha^2+\beta\) to that mean weight. The defaults are \(\alpha=1\), \(\beta=2\), and \(\kappa=0\). With these settings the central mean weight is zero. Whenever the binary input parameters satisfy the exact relation c=n, the filter computes the mean, centered outer covariance and paired cross differences directly from the equally weighted outer images, without anchoring them to the central image. The central output is still evaluated and can contribute the separate nonnegative covariance weight 1-alpha^2+beta, even when beta is tiny. This preserves finite outer information when the central output is much larger and has no mean weight. Smaller values of \(\alpha\) sample more locally and increase the magnitude of the weights. [Julier and Uhlmann, *Unscented Filtering and Nonlinear Estimation*, Section V and Appendix V](https://doi.org/10.1109/JPROC.2003.823141), [van der Merwe and Wan, *Sigma-Point Kalman Filters for Integrated Navigation*, Appendix A](https://automatica.dei.unipd.it/old/tl_files/utenti/lucaschenato/Classes/PSC10_11/Sigma-Point-Kalman-Filter_UKF.pdf).
 
 Prediction transforms the points through \(g\) and adds \(Q\) to the transformed covariance. Correction generates new points from the predicted covariance, so process noise contributes to both the innovation covariance and the state–measurement cross covariance. The innovation covariance \(S\) includes \(R\), and a Cholesky solve gives \(K=P_{xy}S^{-1}\). The posterior covariance is computed from the transformed deviations of \(x-Kh(x,u)\) plus \(KRK^\mathsf{T}\). This gives \(P-KSK^\mathsf{T}\) in exact arithmetic and preserves small posterior variances when the two terms in that difference are close. Mean and covariance calculations take differences from the central transformed point to limit cancellation from the signed weights.
+
+When beta is smaller than alpha squared, the covariance adjustment is
+negative. To avoid numerical cancellation in the covariance, let Z_i be the
+weighted offsets from the transformed center, let zbar be their outer-point
+mean, and m = 2n. The covariance can be evaluated as the sum of centered
+outer products plus the signed mean-direction term
+
+    P = sum_i (Z_i-zbar)(Z_i-zbar)^T + m lambda zbar zbar^T,
+    lambda = (beta*n + alpha^2*kappa)/(alpha^2*(n+kappa)).
+
+The signed square root of the mean-direction coefficient is cached, using
+an exact binary product sum for its numerator before scaling the root. This
+avoids losing a tiny positive beta when beta-alpha^2 rounds to -alpha^2.
+A negative coefficient is not clipped: the centered and signed terms may
+still produce a valid covariance, or their sum may be indefinite and cause
+a numerical failure. If the signed root itself is outside the representable range, the original signed expression is retained. The common nonnegative-adjustment path is unchanged.
+
+As a known-answer unscented-transform example, take a scalar prior with
+mean 0 and variance 1 and transform it through f(x)=x^2. With beta=0 and
+kappa=0 the unscented moments are mean 1 and covariance 0; the two outer
+transformed values are identical. These are the chosen sigma-point
+quadrature's moments, not the exact Gaussian fourth moment (which gives
+variance 2). The default beta=2 recovers that Gaussian variance. The
+centered formula avoids a false negative variance or intermediate
+overflow from subtracting two equal covariance contributions.
 
 The initial, process, and measurement covariances may be positive semidefinite. Validation divides each coordinate by its standard deviation before applying the symmetry and eigenvalue tolerance of \(10^{-10}\). An exactly zero diagonal requires a zero row and column. The state covariance root uses a Cholesky factor of this normalized matrix, or a spectral factor if rank deficient, then restores each coordinate’s units. The spectral fallback clips tolerated negative eigenvalues to zero. A change of square root can change the sigma-point directions for rank-deficient priors and thus affect nonlinear transforms.
 

@@ -1,4 +1,5 @@
 #include <control_library/trajectory_optimization.hpp>
+#include <control_library/differentiation.hpp>
 
 #include <Eigen/Cholesky>
 #include <cmath>
@@ -54,7 +55,255 @@ static double objective(const DirectShootingProblem& p, const Matrix& U) {
     return J + p.terminal_cost(x);
 }
 
+static void test_stagewise_range() {
+    // The autonomous state acts only as a deterministic interval index;
+    // its transition does not depend on controls. J=(u_1-1)^2/2 plus
+    // a constant carried by the separate stage/terminal callbacks.
+    const auto offsets = [](bool cancel, int& transitions, int& gradients) {
+        constexpr double large=0x1p60;
+        DirectShootingProblem p;
+        p.system={1,1,0,1.0,[&](const Vector& x,const Vector&) {
+            ++transitions; return Vector::Constant(1,x(0)+1.0);
+        },{}};
+        p.initial_state=Vector::Zero(1);
+        p.horizon=2;
+        p.lower_input=Vector::Constant(1,-10.0);
+        p.upper_input=Vector::Constant(1,10.0);
+        p.stage_cost=[](const Vector& x,const Vector& u) {
+            if(x(0)<0.5) return large;
+            const double e=u(0)-1.0; return 0.5*e*e;
+        };
+        p.stage_state_gradient=[](const Vector&,const Vector&) {return Vector::Zero(1);};
+        p.stage_input_gradient=[](const Vector& x,const Vector& u) {return Vector::Constant(1,x(0)<0.5?0.0:u(0)-1.0);};
+        p.terminal_cost=[cancel](const Vector&) {return cancel?-large:0.0;};
+        p.terminal_gradient=[&](const Vector&) {++gradients;return Vector::Zero(1);};
+        p.dynamics_state_jacobian=[](const Vector&,const Vector&) {return Matrix::Ones(1,1);};
+        p.dynamics_input_jacobian=[](const Vector&,const Vector&) {return Matrix::Zero(1,1);};
+        return p;
+    };
+    for (bool cancel : {false,true}) {
+        int transitions=0,gradients=0;
+        const auto p=offsets(cancel,transitions,gradients);
+        const Matrix start=Matrix::Zero(1,2);
+        const auto eval=evaluate_direct_shooting(p,start);
+        CHECK(eval.objective==(cancel?0.5:0x1p60));
+        CHECK(eval.control_gradient(0,0)==0.0 && eval.control_gradient(0,1)==-1.0);
+        transitions=gradients=0;
+        DirectShootingOptions opts;
+        opts.initial_step_size=4.0;
+        const auto result=solve_direct_shooting(p,start,opts);
+        CHECK(result.complete() && result.iterations==1 && result.objective_evaluations==4);
+        CHECK(result.controls(0,0)==0.0 && result.controls(0,1)==1.0);
+        CHECK(result.objective==(cancel?0.0:0x1p60));
+        CHECK(transitions==8 && gradients==2);
+    }
+    {
+        // If only the first (worsening) trial is permitted, retain the
+        // previous evaluated iterate even though both rounded totals equal C.
+        int transitions=0,gradients=0;
+        const auto p=offsets(false,transitions,gradients);
+        DirectShootingOptions opts;
+        opts.initial_step_size=4.0;
+        opts.maximum_backtracking_steps=1;
+        const auto result=solve_direct_shooting(p,Matrix::Zero(1,2),opts);
+        CHECK(result.status==NumericalStatus::numerical_failure && result.iterations==0);
+        CHECK(result.objective_evaluations==2 && result.controls(0,1)==0.0);
+        CHECK(result.objective==0x1p60 && result.control_gradient(0,1)==-1.0);
+        CHECK(transitions==4 && gradients==1 && !result.first_input());
+    }
+    {
+        // Each stage provides a finite cost, and the final total is max-double
+        // despite the first two costs overflowing if accumulated naively.
+        int transitions=0,gradients=0;
+        auto p=offsets(false,transitions,gradients);
+        const double largest=std::numeric_limits<double>::max();
+        p.stage_cost=[largest](const Vector&,const Vector&) {return largest;};
+        p.stage_input_gradient=[](const Vector&,const Vector&) {return Vector::Zero(1);};
+        p.terminal_cost=[largest](const Vector&) {return -largest;};
+        const auto result=evaluate_direct_shooting(p,Matrix::Zero(1,2));
+        CHECK(result.objective==largest && result.control_gradient.isZero(0.0));
+        const auto solved=solve_direct_shooting(p,Matrix::Zero(1,2));
+        CHECK(solved.complete() && solved.objective==largest && solved.iterations==0);
+    }
+    {
+        // A projected gradient update at a huge coordinate: alpha*g exceeds
+        // binary64, but its subtraction from the current input is finite.
+        // The represented displacement and raw slope alone also overflow, so
+        // the Armijo coefficient must be applied before rounding those terms.
+        DirectShootingProblem p;
+        p.system={1,1,0,1.0,[](const Vector& x,const Vector&) {return x;},{}};
+        p.initial_state=Vector::Zero(1);
+        p.horizon=1;
+        const double H=0x1p1023;
+        p.lower_input=Vector::Constant(1,-1.5*H);
+        p.upper_input=Vector::Constant(1,1.5*H);
+        p.stage_cost=[](const Vector&,const Vector& u) {return 1.25*u(0);};
+        p.stage_state_gradient=[](const Vector&,const Vector&) {return Vector::Zero(1);};
+        p.stage_input_gradient=[](const Vector&,const Vector&) {return Vector::Constant(1,1.25);};
+        p.terminal_cost=[](const Vector&) {return 0.0;};
+        p.terminal_gradient=[](const Vector&) {return Vector::Zero(1);};
+        p.dynamics_state_jacobian=[](const Vector&,const Vector&) {return Matrix::Ones(1,1);};
+        p.dynamics_input_jacobian=[](const Vector&,const Vector&) {return Matrix::Zero(1,1);};
+        DirectShootingOptions opts;
+        opts.initial_step_size=1.75*H;
+        opts.maximum_backtracking_steps=1;
+        opts.maximum_iterations=1;
+        const auto result=solve_direct_shooting(p,Matrix::Constant(1,1,1.25*H),opts);
+        CHECK(result.status==NumericalStatus::max_iterations && result.iterations==1);
+        CHECK(result.objective_evaluations==2 && result.controls(0,0)==-0.9375*H);
+        CHECK(result.objective==-1.171875*H && result.control_gradient(0,0)==1.25);
+        CHECK(!result.first_input());
+    }
+}
+
+static void test_recoverable_trial_adjoint() {
+    // Normal finite quadratic objective. The first cost-decreasing trial
+    // (u=1.5) lies outside the derivative callback's supported region;
+    // u=.75 and the exact optimum u=1 have valid derivatives.
+    for (int kind = 0; kind < 13; ++kind) {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double large = 0x1p1023;
+        int transitions = 0, derivatives = 0;
+        DirectShootingProblem p;
+        p.system = {1, 1, 0, 1., [&](const Vector&, const Vector& u) {
+            ++transitions; return u;
+        }, {}};
+        p.horizon = 1;
+        p.initial_state = Vector::Zero(1);
+        p.lower_input = Vector::Constant(1, -2.);
+        p.upper_input = Vector::Constant(1, 2.);
+        p.stage_cost = [](const Vector&, const Vector&) { return 0.; };
+        p.terminal_cost = [](const Vector& x) { const double e=x(0)-1.; return .5*e*e; };
+        p.terminal_gradient = [&](const Vector& x) -> Vector {
+            ++derivatives;
+            if (x(0) > 1.25) {
+                if (kind == 0) throw NonfiniteEvaluation("restricted derivative");
+                if (kind == 1) throw std::domain_error("restricted derivative");
+                if (kind == 2) return Vector::Constant(1,nan);
+                if (kind == 7) return Vector::Constant(1,large);
+                if (kind == 8) return Vector::Zero(2);
+                if (kind == 9) throw std::runtime_error("unexpected derivative exception");
+                if (kind == 10) throw std::invalid_argument("malformed derivative callback");
+            }
+            return Vector::Constant(1,x(0)-1.);
+        };
+        p.stage_state_gradient = [&](const Vector&, const Vector& u) -> Vector {
+            return Vector::Constant(1,(kind==3 || kind==11) && u(0)>1.25 ? nan : 0.);
+        };
+        p.stage_input_gradient = [&](const Vector&, const Vector& u) -> Vector {
+            if (kind==11 && u(0)>1.25) return Vector::Zero(2);
+            return Vector::Constant(1,kind==4 && u(0)>1.25 ? nan : 0.);
+        };
+        p.dynamics_state_jacobian = [&](const Vector&, const Vector& u) -> Matrix {
+            return Matrix::Constant(1,1,(kind==5 || kind==12) && u(0)>1.25 ? nan : 0.);
+        };
+        p.dynamics_input_jacobian = [&](const Vector&, const Vector& u) -> Matrix {
+            // Deliberately inject finite derivative factors whose adjoint
+            // product exceeds range at the invalid trial (kind 7).
+            if (kind==12 && u(0)>1.25) return Matrix::Zero(2,1);
+            return Matrix::Constant(1,1,u(0)>1.25 ? kind==6?nan:kind==7?large:1. : 1.);
+        };
+        DirectShootingOptions options;
+        options.initial_step_size = 1.5;
+        const Matrix start = Matrix::Zero(1,1);
+        const auto result = solve_direct_shooting(p,start,options);
+        if (kind <= 7) {
+            CHECK(result.complete() && result.iterations == 2 && result.objective_evaluations == 4);
+            CHECK(result.controls(0,0) == 1. && result.objective == 0. &&
+                  result.control_gradient(0,0) == 0. && result.projected_gradient_norm == 0. &&
+                  result.states.back()(0) == 1. && result.first_input().has_value());
+            CHECK(transitions==4 && derivatives==4);
+            transitions=derivatives=0;
+            options.maximum_backtracking_steps=1;
+            const auto limited=solve_direct_shooting(p,start,options);
+            CHECK(limited.status==NumericalStatus::numerical_failure && limited.iterations==0 &&
+                  limited.objective_evaluations==2 && !limited.first_input());
+            CHECK(limited.controls(0,0)==0. && limited.objective==.5 &&
+                  limited.states.back()(0)==0. && limited.control_gradient(0,0)==-1. &&
+                  limited.projected_gradient_norm==1. && transitions==2 && derivatives==2);
+            CHECK(limited.message.find("invalid adjoint")!=std::string::npos);
+            transitions=derivatives=0;
+            // A malformed initial (not provisional) adjoint is still fatal.
+            const auto invalid_initial=solve_direct_shooting(p,Matrix::Constant(1,1,1.5),options);
+            CHECK(!invalid_initial.complete() && invalid_initial.iterations==0 &&
+                  invalid_initial.objective_evaluations==1 && invalid_initial.states.empty() &&
+                  transitions==1 && derivatives==1);
+            bool diagnostic_throws=false;
+            try { (void)evaluate_direct_shooting(p,Matrix::Constant(1,1,1.5)); }
+            catch(const std::exception&) { diagnostic_throws=true; }
+            CHECK(diagnostic_throws);
+        } else {
+            CHECK(result.status==NumericalStatus::numerical_failure && result.iterations==0 &&
+                  result.objective_evaluations==2 && transitions==2 && derivatives==2);
+            CHECK(result.controls(0,0)==0. && result.objective==.5 &&
+                  result.states.back()(0)==0. && result.control_gradient(0,0)==-1. &&
+                  !result.first_input());
+        }
+    }
+}
+
+static void test_fixed_initial_adjoint_work() {
+    // All supplied callbacks at the first state remain required and are
+    // validated even though its own costate is not an output.
+    constexpr Eigen::Index n=8;
+    Matrix A=Matrix::Constant(n,n,.25/n);A.diagonal().array()+=1.;
+    const Matrix B=Matrix::Ones(n,1);
+    for(const Eigen::Index h:{1,2}) {
+        DirectShootingProblem p;
+        std::vector<int> calls;
+        p.system.state_dimension=n;p.system.input_dimension=1;p.system.sample_time=1.;
+        p.initial_state=Vector::Ones(n);p.horizon=h;
+        p.system.g=[&](const Vector& x,const Vector& u)->Vector{calls.push_back(1);return A*x+B*u;};
+        p.stage_cost=[&](const Vector&x,const Vector&u){calls.push_back(0);return .125*x.mean()+.25*u(0);};
+        p.terminal_cost=[&](const Vector&x){calls.push_back(2);return x.mean();};
+        p.terminal_gradient=[&](const Vector&){calls.push_back(3);return Vector::Constant(n,1./n);};
+        int invalid=0;
+        p.stage_state_gradient=[&](const Vector&x,const Vector&)->Vector{
+            calls.push_back(4);
+            if(x(0)==1.&&invalid==1)return Vector::Zero(n-1);
+            if(x(0)==1.&&invalid==2)return Vector::Constant(n,std::numeric_limits<double>::infinity());
+            return Vector::Constant(n,.125/n);
+        };
+        p.stage_input_gradient=[&](const Vector&,const Vector&){calls.push_back(5);return Vector::Constant(1,.25);};
+        p.dynamics_state_jacobian=[&](const Vector&x,const Vector&)->Matrix{
+            calls.push_back(6);
+            if(x(0)==1.&&invalid==3)return Matrix::Zero(n-1,n);
+            if(x(0)==1.&&invalid==4)return Matrix::Constant(n,n,std::numeric_limits<double>::infinity());
+            return A;
+        };
+        p.dynamics_input_jacobian=[&](const Vector&,const Vector&){calls.push_back(7);return B;};
+        const Matrix U=Matrix::Constant(1,h,.5);
+        std::vector<int> expected;
+        for(Eigen::Index k=0;k<h;++k)expected.insert(expected.end(),{0,1});
+        expected.insert(expected.end(),{2,3});
+        for(Eigen::Index k=0;k<h;++k)expected.insert(expected.end(),{4,5,6,7});
+        const auto r=evaluate_direct_shooting(p,U);
+        double state=1.,cost=0.;
+        for(Eigen::Index k=0;k<h;++k){
+            CHECK((r.states[k].array()==state).all());
+            cost+=.125*state+.25*.5;
+            state=1.25*state+.5;
+        }
+        CHECK((r.states.back().array()==state).all()&&r.objective==cost+state);
+        CHECK(r.control_gradient(0,h-1)==1.25);
+        if(h==2)CHECK(r.control_gradient(0,0)==1.625);
+        CHECK(calls==expected);
+        for(invalid=1;invalid<=4;++invalid){
+            calls.clear();bool rejected=false;
+            try{(void)evaluate_direct_shooting(p,U);}
+            catch(const NonfiniteEvaluation&){rejected=invalid==2||invalid==4;}
+            catch(const std::invalid_argument&){rejected=invalid==1||invalid==3;}
+            auto invalid_expected=expected;
+            if(invalid<=2)invalid_expected.resize(expected.size()-2);
+            CHECK(rejected&&calls==invalid_expected);
+        }
+    }
+}
+
 int main() try {
+    test_fixed_initial_adjoint_work();
+    test_stagewise_range();
+    test_recoverable_trial_adjoint();
     constexpr Eigen::Index N = 3, n = 2, m = 2, d = m * N;
     DirectShootingProblem p = linear_problem(N);
     Matrix A(2, 2), B(2, 2), Q(2, 2), R(2, 2), Qf(2, 2);

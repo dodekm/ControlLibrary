@@ -28,6 +28,8 @@ enum class ODEEventDirection {
 /// Scalar event surface checked at the ends of each accepted integration step.
 struct ODEEvent {
     /// Continuous finite event function, with a zero at the desired event.
+    /// A bracketed crossing may require up to 60 arithmetic and 64 further
+    /// binary64-rank midpoint evaluations inside one accepted step.
     std::function<double(double, const Vector&)> value;
     /// Select which crossing direction to localize.
     ODEEventDirection direction{ODEEventDirection::any};
@@ -55,7 +57,7 @@ struct TimedOdeOptions {
     double minimum_step{1e-12};
     /// Maximum step magnitude in seconds. Zero removes the upper cap.
     double maximum_step{0.0};
-    /// Maximum number of attempts, including error-based step rejections.
+    /// Maximum number of attempts, including rejected trial steps.
     Eigen::Index maximum_steps{100000};
     /// Additional step endpoints. Nonfinite times and times outside the open interval are ignored.
     std::vector<double> requested_times;
@@ -112,9 +114,36 @@ TimedOdeResult integrate_dormand_prince(const TimedRhs& rhs, const Vector& initi
  *  @param final_time Destination time in seconds. Earlier times run the integration backwards.
  *  @param options Error, step, Newton, output, and event settings.
  *  @return Accepted trajectory prefix, events, and termination diagnostics.
+ *  @note Unequal representable substeps use the corresponding quadratic
+ *        scaling of the full/half difference in the local error estimate.
+ *        If no interior clock tick is representable, a forward/backward Euler
+ *        companion discrepancy estimates local error without step doubling.
+ *        A failed finite Newton stage retries a strictly smaller legal time
+ *        interval without committing its provisional state. Invalid Jacobians
+ *        or callback errors remain failures.
  */
 TimedOdeResult integrate_implicit_euler(const TimedRhs& rhs, const TimedJacobian& jacobian,
                                         const Vector& initial_state, double initial_time,
                                         double final_time, const TimedOdeOptions& options = {});
+
+
+/** @brief Integrate using a two-stage, second-order L-stable SDIRK method.
+ *  @param rhs Time-dependent state derivative.
+ *  @param jacobian Analytic state Jacobian; empty selects the finite-difference fallback.
+ *  @param initial_state Finite nonempty state at initial_time.
+ *  @param initial_time Starting time, in seconds.
+ *  @param final_time Destination time; earlier values integrate backwards.
+ *  @param options Error, step, Newton, output, and event settings.
+ *  @return Accepted trajectory prefix, events and termination diagnostics.
+ *  @note Step doubling estimates local error and retains the two-half-step result.
+ *        If the clock cannot represent a midpoint, a first-order companion
+ *        provides a lower-order estimate instead. Finite Newton failures
+ *        are retried with a smaller step; invalid Jacobians and throwing
+ *        callbacks terminate with the last accepted trajectory. L-stability
+ *        is not a guarantee of nonnegative concentrations or states.
+ */
+TimedOdeResult integrate_sdirk2(const TimedRhs& rhs, const TimedJacobian& jacobian,
+                                const Vector& initial_state, double initial_time,
+                                double final_time, const TimedOdeOptions& options = {});
 
 } // namespace control_library

@@ -571,15 +571,19 @@ void ExplicitParametricQuadraticProgram::prepare_axis_screen() {
 
 NumericalStatus ExplicitParametricQuadraticProgram::verify_candidate(
     const ParametricQuadraticRegion& region, const Vector& linear, const Vector& bounds,
-    const Vector& primal, const Vector& multipliers) const {
+    const Vector& primal, Vector& multipliers) const {
     if (!primal.allFinite() || !multipliers.allFinite()) {
         return NumericalStatus::numerical_failure;
     }
+    // A region filter may provisionally admit a slightly negative multiplier.
+    // Certify stationarity with a dual that is actually in the upper-bound cone,
+    // rather than using negative duals to cancel the objective gradient.
+    multipliers = multipliers.cwiseMax(0.0);
     const Vector az = problem_.A * primal;
     const Vector hz = problem_.H * primal;
     const Vector aty = problem_.A.transpose() * multipliers;
     const Vector stationarity = hz + linear + aty;
-    if (!az.allFinite() || !stationarity.allFinite()) {
+    if (!az.allFinite() || !hz.allFinite() || !aty.allFinite() || !stationarity.allFinite()) {
         return NumericalStatus::numerical_failure;
     }
 
@@ -588,22 +592,23 @@ NumericalStatus ExplicitParametricQuadraticProgram::verify_candidate(
     for (Eigen::Index row = 0; row < az.size(); ++row) {
         const double scale = constraint_scales_(row);
         valid &= within_tolerance(az(row) - bounds(row), az(row), bounds(row), tolerance, scale);
-        valid &= multipliers(row) >= 0.0 || (-multipliers(row) * scale) / hessian_scale_ <= tolerance;
     }
     for (const Eigen::Index row : region.active_constraints) {
         valid &= within_tolerance(std::abs(az(row) - bounds(row)), az(row), bounds(row), tolerance,
                                   constraint_scales_(row));
     }
+    // Use this coordinate's curvature as the objective-scale floor. A large
+    // unrelated Hessian entry must not hide a missing force in a weak direction.
     for (Eigen::Index j = 0; j < stationarity.size(); ++j) {
         valid &= within_tolerance(std::abs(stationarity(j)),
                                   std::max(std::abs(hz(j)), std::abs(aty(j))), linear(j), tolerance,
-                                  hessian_scale_);
+                                  problem_.H(j, j));
     }
     return valid ? NumericalStatus::success : NumericalStatus::tolerance_not_met;
 }
 
 ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate_recovered(
-    const Vector& linear, const Vector& bounds) const {
+    const Vector& linear, const Vector& bounds, const CandidateVerifier& verifier) const {
     // Whiten once for the exceptional query. Applying the same active-set projection
     // to the recovered data avoids cancellation in precomputed halfspaces and laws.
     const Matrix& factor = hessian_factor_;
@@ -647,7 +652,10 @@ ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate_recov
                 multipliers(row) = projected(j, 0) / normal_scales(row);
             }
         }
-        const auto status = verify_candidate(region, linear, bounds, primal.col(0), multipliers);
+        auto status = verify_candidate(region, linear, bounds, primal.col(0), multipliers);
+        if (status == NumericalStatus::success && verifier) {
+            status = verifier(primal.col(0));
+        }
         if (status == NumericalStatus::success) {
             return {primal.col(0), std::move(multipliers), status, i};
         }
@@ -662,6 +670,11 @@ ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate_recov
 
 ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate(
     const Vector& parameter) const {
+    return evaluate_with_verifier(parameter, {});
+}
+
+ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate_with_verifier(
+    const Vector& parameter, const CandidateVerifier& verifier) const {
     if (parameter.size() != problem_.G.cols() || !parameter.allFinite()) {
         throw std::invalid_argument("Invalid quadratic program parameter");
     }
@@ -716,7 +729,7 @@ ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate(
                                                 [&](Eigen::Index row) { return bounds(row) < 0.0; });
     std::optional<NumericalStatus> recovered_failure;
     if (affine_changed && !infeasible_zero_row) {
-        auto recovered = evaluate_recovered(linear, bounds);
+        auto recovered = evaluate_recovered(linear, bounds, verifier);
         if (recovered.status == NumericalStatus::success ||
             recovered.status == NumericalStatus::numerical_failure) {
             return recovered;
@@ -770,7 +783,10 @@ ParametricQuadraticEvaluation ExplicitParametricQuadraticProgram::evaluate(
 
         Vector primal = region.primal_offset + region.primal_gain * parameter;
         Vector multipliers = region.multiplier_offset + region.multiplier_gain * parameter;
-        const auto status = verify_candidate(region, linear, bounds, primal, multipliers);
+        auto status = verify_candidate(region, linear, bounds, primal, multipliers);
+        if (status == NumericalStatus::success && !infeasible_zero_row && verifier) {
+            status = verifier(primal);
+        }
         if (status == NumericalStatus::success && !infeasible_zero_row) {
             return {std::move(primal), std::move(multipliers), NumericalStatus::success, i};
         }

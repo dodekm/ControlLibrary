@@ -259,6 +259,56 @@ void scaled_tolerance_range() {
             "A tolerance outside the floating-point range remains unrepresentable");
 }
 
+void subnormal_stopping_comparison() {
+    const double d = std::numeric_limits<double>::denorm_min();
+    const Vector scalar = Vector::Constant(1, d);
+    ConjugateGradientOptions options;
+    options.relative_tolerance = 0.75;
+    options.maximum_iterations = 0;
+    const auto capped = conjugate_gradient(identity, scalar, options);
+    require(!capped.complete() && capped.status == NumericalStatus::max_iterations &&
+                capped.solution[0] == 0.0 && capped.residual_norm == d,
+            "Do not accept a unit relative residual when its smaller bound rounds to the same subnormal");
+
+    options.maximum_iterations = 1;
+    const auto solved = conjugate_gradient(identity, scalar, options);
+    require(solved.complete() && solved.iterations == 1 && solved.solution == scalar &&
+                solved.residual_norm == 0.0 && solved.operator_applications == 3,
+            "A subnormal identity system still needs and admits its exact Krylov update");
+
+    const Vector two = Vector::Constant(2, d);
+    options.maximum_iterations = 0;
+    options.relative_tolerance = 0.0;
+    options.absolute_tolerance = d;
+    const auto abs_bound = conjugate_gradient(identity, two, options);
+    require(!abs_bound.complete() && abs_bound.residual_norm == d,
+            "A residual of sqrt(2)*d is larger than the absolute bound d despite rounding");
+    require(conjugate_gradient(identity, scalar, options).complete(),
+            "Exact equality with a subnormal absolute tolerance remains accepted");
+
+    // True relative residual = 1/sqrt(2), between 0.6 and 0.75.
+    options.absolute_tolerance = 0.0;
+    options.initial_guess = Eigen::Vector2d(d, 0.0);
+    options.relative_tolerance = 0.6;
+    require(!conjugate_gradient(identity, two, options).complete(),
+            "Rounded RHS norm must not permit premature convergence");
+    options.relative_tolerance = 0.75;
+    require(conjugate_gradient(identity, two, options).complete(),
+            "The same residual really does satisfy the larger requested bound");
+
+    // A large relative factor exposes rounding of the RHS norm even when
+    // the final tolerance is normal: sqrt(8)*2^-74 < 2.875*2^-74 < 3*2^-74.
+    options.relative_tolerance = 0x1p1000;
+    options.initial_guess = Eigen::Vector2d(-2.875 * 0x1p-74, 0.0);
+    const auto enlarged = conjugate_gradient(identity, 2.0 * two, options);
+    require(!enlarged.complete(), "Normal tolerance formed from a rounded subnormal RHS is not inflated");
+    // Conversely 1.25*2^-74 < sqrt(2)*2^-74, but rounding sqrt(2)*d to d
+    // would shrink the true relative tolerance and reject this iterate.
+    options.initial_guess = Eigen::Vector2d(-1.25 * 0x1p-74, 0.0);
+    require(conjugate_gradient(identity, two, options).complete(),
+            "Normal tolerance formed from a subnormal RHS is not rounded downward either");
+}
+
 void condensed_horizon() {
     const auto hessian = [](const Vector& u, Vector& y) {
         double state = 0;
@@ -283,6 +333,60 @@ void condensed_horizon() {
     const auto result = conjugate_gradient(hessian, b);
     require(result.complete() && (result.solution - Vector::Ones(n)).norm() < 5e-7,
             "Implicit regularized horizon Hessian against explicit geometric sums");
+}
+
+void cancelling_positive_products() {
+    // Let p=(1,1,1), and w be any permutation of (M,1,-M).
+    // A=ww^T+I-pp^T/3 is strictly positive definite: its quadratic
+    // form is (w^T x)^2+||x-mean(x)p||^2, which vanishes only at x=0
+    // since w^T p=1. The factored callbacks avoid forming a badly
+    // scaled dense matrix. A p=w and p^T A p=1 analytically.
+    const Vector p = Vector::Ones(3);
+    for (double M : {1e12, 1e16, 1e100}) {
+        for (Eigen::Index mid : {0, 1, 2}) {
+            const Eigen::Index i = (mid + 1) % 3, j = (mid + 2) % 3;
+            Vector w = Vector::Zero(3);
+            w(mid) = 1.;
+            w(i) = M;
+            w(j) = -M;
+            const auto apply = [=](const Vector& x, Vector& y) {
+                const double projection = M * (x(i) - x(j)) + x(mid);
+                y = w * projection + (x.array() - x.sum() / 3.).matrix();
+            };
+            // Invert analytically: s=p^T r=w^T x,
+            // y=r-w*s=P_perp*x, x=y+(s-w^T y)*p.
+            const auto inverse = [=](const Vector& r, Vector& z) {
+                const double s = (r(i) + r(j)) + r(mid);
+                const Vector y = r - w * s;
+                const double t = s - (M * (y(i) - y(j)) + y(mid));
+                z = y.array() + t;
+            };
+            ConjugateGradientOptions options;
+            options.maximum_iterations = 1;
+            options.relative_tolerance = 1e-12;
+            options.inverse_preconditioner = inverse;
+            const auto solved = conjugate_gradient(apply, w, options);
+            require(solved.complete() && solved.breakdown == Breakdown::none &&
+                        solved.iterations == 1 && solved.solution == p &&
+                        solved.residual_norm == 0. && solved.operator_applications == 3 &&
+                        solved.preconditioner_applications == 1,
+                    "Exact SPD preconditioning must not break down on a cancelled positive dot");
+
+            options.inverse_preconditioner = {};
+            const auto stepped = conjugate_gradient(apply, p, options);
+            require(stepped.status == NumericalStatus::max_iterations &&
+                        stepped.breakdown == Breakdown::none && stepped.iterations == 1 &&
+                        stepped.solution == 3. * p && stepped.residual_norm > 0.,
+                    "Exact positive curvature must preserve the analytical first CG step");
+        }
+    }
+    const auto negative = [](const Vector& x, Vector& y) {
+        y = x(0) * (Vector(3) << 1e100, -1., -1e100).finished();
+    };
+    const auto failed = conjugate_gradient(negative, p);
+    require(!failed.complete() && failed.breakdown == Breakdown::nonpositive_curvature &&
+                failed.iterations == 0,
+            "The exact fallback must still reject cancelled genuinely negative curvature");
 }
 
 void breakdowns() {
@@ -366,7 +470,9 @@ int main() {
     implicit_system();
     scaled_update_ranges();
     scaled_tolerance_range();
+    subnormal_stopping_comparison();
     condensed_horizon();
+    cancelling_positive_products();
     breakdowns();
     validation();
 }

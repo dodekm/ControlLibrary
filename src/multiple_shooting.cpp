@@ -1,6 +1,8 @@
 #include <control_library/multiple_shooting.hpp>
 
 #include "nonlinear_program_internal.hpp"
+#include "differentiable_models_internal.hpp"
+#include "shooting_time_grid.hpp"
 
 #if defined(CONTROLLIBRARY_ENABLE_NLP_PROFILE)
 #include "nonlinear_program_profile.hpp"
@@ -81,12 +83,7 @@ MultipleShootingResult solve_multiple_shooting_impl(const MultipleShootingProble
             "Multiple-shooting problem dimensions are too large");
     const Layout layout{n, m, horizon};
     auto& time = workspace.time;
-    time.resize(static_cast<std::size_t>(horizon + 1));
-    for (Eigen::Index k = 0; k <= horizon; ++k) {
-        time[k] = problem.initial_time + k * model.sample_time;
-        require(std::isfinite(time[k]) && (k == 0 || time[k] > time[k - 1]),
-                "Multiple-shooting grid must advance in representable time");
-    }
+    detail::fill_shooting_time_grid(time, problem.initial_time, model.sample_time, horizon);
     const auto lower_state = bound_matrix(problem.lower_state, n, horizon + 1, -infinity);
     const auto upper_state = bound_matrix(problem.upper_state, n, horizon + 1, infinity);
     const auto lower_input = bound_vector(problem.lower_input, m, -infinity);
@@ -316,6 +313,12 @@ MultipleShootingResult solve_multiple_shooting_impl(const MultipleShootingProble
             }
         return value;
     };
+    // Prescribed model parameters and the first state node are not decision
+    // variables. Only numerical input partials are needed at that node; later
+    // numerical defects need both state and input partials. Supplied analytic,
+    // joint and custom interval evaluations retain their existing contracts.
+    const bool numerical_transition = !model.transition.jacobian && !model.transition.joint;
+    const bool numerical_held_parameters = model.parameter_dimension > 0 && numerical_transition;
     // Emit only stage-local Jacobian entries; the same callback serves the
     // ordinary dense path and the large hard-constraint sparse path.
     const auto emit_constraints = [&](const Vector& decision, Vector& values, const auto& put) {
@@ -326,7 +329,15 @@ MultipleShootingResult solve_multiple_shooting_impl(const MultipleShootingProble
             if (k > 0) point.state = decision.segment(layout.state(k), n);
             point.input = decision.segment(layout.input(k), m);
             ModelEvaluation separate_transition;
-            if (!intervals) separate_transition = evaluate_model_jacobian(model.transition, point);
+            if (!intervals) {
+                if (k == 0 && numerical_transition) {
+                    separate_transition = detail::evaluate_numeric_model_input_jacobian(model.transition, point);
+                } else {
+                    separate_transition = numerical_held_parameters
+                        ? detail::evaluate_numeric_model_state_input_jacobian(model.transition, point)
+                        : evaluate_model_jacobian(model.transition, point);
+                }
+            }
             const auto& next = intervals ? (*intervals)[static_cast<std::size_t>(k)].transition
                                          : separate_transition;
             require(next.value.size() == n, "Incorrect shooting state transition dimension");

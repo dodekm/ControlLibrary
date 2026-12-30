@@ -71,8 +71,9 @@ struct PidOptions {
 
 /// @brief Stateful parallel PID for a regularly sampled SISO loop.
 ///
-/// Uses trapezoidal integration and a backward Euler derivative filter. A previous saturation
-/// inhibits integration that would drive the command further into that limit.
+/// Uses trapezoidal integration and a backward Euler derivative filter. If the preceding
+/// unclamped command exceeded a limit, reject a trapezoidal increment whose integral-gain
+/// contribution moves farther into that limit. An increment toward the interior is accepted.
 class SampledPid {
   public:
     /// @brief Construct with zero controller memory.
@@ -86,6 +87,8 @@ class SampledPid {
     /// @param setpoint Finite requested output value.
     /// @param measurement Finite measured output value in the same units as setpoint.
     /// @return Command clamped to the configured interval.
+    /// @throws std::overflow_error If a required error, retained state or limited command is
+    /// not representable; failed calls leave controller memory unchanged.
     double step(double setpoint, double measurement);
     /// @brief Clear derivative and saturation memory and set the integral state.
     /// @param integral_state New accumulated error.

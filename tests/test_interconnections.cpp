@@ -64,6 +64,239 @@ ContinuousStateSpace scalar_system(double a, double b, double c, double d) {
 DiscreteStateSpace discrete(const ContinuousStateSpace& model, double ts) {
     return DiscreteStateSpace{model.A, model.B, model.C, model.D, ts};
 }
+void cascade_product_range() {
+    const auto verify = [](const Vector& x,const Vector& y,double expected) {
+        const ContinuousStateSpace first{Matrix::Constant(1,1,-1.),Matrix::Constant(1,1,1.),
+                                         x,2.*x};
+        const ContinuousStateSpace second{Matrix::Constant(1,1,-2.),y.transpose(),
+                                          Matrix::Constant(1,1,3.),-3.*y.transpose()};
+        const auto continuous = cascade(first,second);
+        const auto sampled = cascade(discrete(first,.125),discrete(second,.125));
+        Matrix ae(2,2),be(2,1),ce(1,2),de(1,1);
+        ae << -1.,0.,expected,-2.;
+        be << 1.,2.*expected;
+        ce << -3.*expected,3.;
+        de << -6.*expected;
+        check(continuous.A==ae && continuous.B==be && continuous.C==ce && continuous.D==de,
+              "Continuous cascade preserves each exact physical block product");
+        check(sampled.A==ae && sampled.B==be && sampled.C==ce && sampled.D==de &&
+                  sampled.sample_time==.125,
+              "Discrete cascade preserves each exact physical block product");
+    };
+    Vector x(3),y(3);
+    x<<0x1p600,0x1p600,2.; y<<0x1p600,-0x1p600,1.;
+    verify(x,y,2.);
+    x.setOnes();y<<0x1p60,1.,-0x1p60;
+    verify(x,y,1.);
+    x.resize(2);y.resize(2);
+    x.setConstant(std::numeric_limits<double>::denorm_min());y.setConstant(.5);
+    verify(x,y,std::numeric_limits<double>::denorm_min());
+    x.resize(3);y.resize(3);x<<1.,2.,-3.;y<<4.,5.,6.;
+    verify(x,y,-4.);
+
+    // Individual products round to +/-1, although the exact remaining
+    // coefficient is -(2^-52)^2. Check both continuous and sampled forms.
+    x.resize(2);y.resize(2);x<<1.+0x1p-52,1.;y<<1.-0x1p-52,-1.;
+    const ContinuousStateSpace first{Matrix::Constant(1,1,-1.),Matrix::Ones(1,1),x,x};
+    const ContinuousStateSpace second{Matrix::Constant(1,1,-2.),y.transpose(),Matrix::Ones(1,1),
+                                       y.transpose()};
+    const auto r=cascade(first,second);
+    const auto s=cascade(discrete(first,.125),discrete(second,.125));
+    for (double coefficient : {r.A(1,0),r.B(1,0),r.C(0,0),r.D(0,0),
+                               s.A(1,0),s.B(1,0),s.C(0,0),s.D(0,0)})
+        check(coefficient==-0x1p-104,
+              "Cascade recovers the binary product error after finite cancellation");
+
+    // Two exact structural paths can each overflow, while their signed
+    // sum is representable. Zero padding exercises the wide sparse path
+    // without replacing the proof of the original component coordinates.
+    Matrix sparse_x = Matrix::Zero(64,2), sparse_y = Matrix::Zero(2,64);
+    sparse_x(0,0) = std::scalbn(1.+0x1p-52,525);
+    sparse_x(1,0) = 0x1p525;
+    sparse_y(0,0) = std::scalbn(1.-0x1p-52,525);
+    sparse_y(0,1) = -0x1p525;
+    sparse_x(2,1) = sparse_x(3,1) = std::numeric_limits<double>::denorm_min();
+    sparse_y(1,2) = sparse_y(1,3) = .5;
+    const ContinuousStateSpace sparse_first{Matrix::Identity(2,2),Matrix::Identity(2,2),
+                                              sparse_x,sparse_x};
+    const ContinuousStateSpace sparse_second{Matrix::Identity(2,2),sparse_y,Matrix::Identity(2,2),
+                                               sparse_y};
+    Matrix expected = Matrix::Zero(2,2);
+    expected(0,0) = -0x1p946;
+    expected(1,1) = std::numeric_limits<double>::denorm_min();
+    const auto sparse=cascade(sparse_first,sparse_second);
+    const auto sparse_dt=cascade(discrete(sparse_first,.125),discrete(sparse_second,.125));
+    check(sparse.A.bottomLeftCorner(2,2)==expected && sparse.B.bottomRows(2)==expected &&
+              sparse.C.leftCols(2)==expected && sparse.D==expected &&
+              sparse_dt.A==sparse.A && sparse_dt.B==sparse.B && sparse_dt.C==sparse.C &&
+              sparse_dt.D==sparse.D && sparse_dt.sample_time==.125,
+          "Structural sparse cascade recovers overlapping signed overflow and subnormal paths");
+
+    x.setConstant(0x1p700);y.setConstant(0x1p700);
+    const ContinuousStateSpace huge_first{Matrix::Constant(1,1,-1.),Matrix::Ones(1,1),x,x};
+    const ContinuousStateSpace huge_second{Matrix::Constant(1,1,-2.),y.transpose(),Matrix::Ones(1,1),
+                                            y.transpose()};
+    check(throws_invalid([&]{(void)cascade(huge_first,huge_second);}),
+          "A truly overflowing assembled coefficient is still invalid");
+    check(throws_invalid([&]{(void)cascade(discrete(huge_first,.125),discrete(huge_second,.125));}),
+          "A truly overflowing sampled assembly is still invalid");
+}
+
+void scalar_feedback_range() {
+    const auto verify = [](const ContinuousStateSpace& plant, const ContinuousStateSpace& controller,
+                            const Matrix& A, const Matrix& B, const Matrix& C, double D) {
+        const auto closed = negative_feedback(plant, controller);
+        const auto sampled = negative_feedback(discrete(plant, 0.125), discrete(controller, 0.125));
+        check(closed.A == A && closed.B == B && closed.C == C && closed.D(0, 0) == D,
+              "Analytic scalar feedback coefficients across extreme binary scales");
+        check(sampled.A == A && sampled.B == B && sampled.C == C &&
+                  sampled.D(0, 0) == D && sampled.sample_time == 0.125,
+              "Identical exact coefficients in the sampled scalar feedback");
+    };
+
+    Matrix A(2, 2), B(2, 1), C(1, 2);
+    // (1+2^-52)*(-1+2^-52) = -1+2^-104 exactly, so the loop is
+    // numerically nonzero in its own units, despite the rounded product -1.
+    const double dp = 1.0 + 0x1p-52, dc = -1.0 + 0x1p-52, inverse = 0x1p104;
+    A << -dc * inverse, -inverse, inverse, -dp * inverse;
+    B << inverse, dp * inverse;
+    C << inverse, -dp * inverse;
+    verify(scalar_system(0.0, 1.0, 1.0, dp),
+           scalar_system(0.0, 1.0, 1.0, dc), A, B, C, dp * inverse);
+
+    // Delta=1+2^1200, and all omissions of +1 round exactly in the
+    // coefficients below. The unrepresentable product is not an output.
+    A << -0x1p700, -0x1p-100, 0x1p100, -0x1p500;
+    B << 0x1p-200, 0x1p400;
+    C << 0x1p-900, -0x1p-500;
+    verify(scalar_system(0.0, 0x1p1000, 0x1p300, 0x1p600),
+           scalar_system(0.0, 0x1p1000, 0x1p100, 0x1p600), A, B, C, 0x1p-600);
+
+    // Delta=1+2^1000 fits in double, while the closed output state
+    // terms alone underflow. Their amplified state couplings do not.
+    A << -0x1p-500, -0x1p-1000, 0x1p-1000, -0x1p-500;
+    B << 1.0, 0x1p500;
+    C.setZero();
+    verify(scalar_system(0.0, 0x1p1000, 0x1p-1000, 0x1p500),
+           scalar_system(0.0, 0x1p1000, 0x1p-1000, 0x1p500), A, B, C, 0x1p-500);
+
+    // Strictly proper plant, so Delta=1. The intermediate correction is
+    // 2^1024, but subtracting it from A=2^1023 leaves a finite state entry.
+    A.setZero();
+    A(0, 0) = -0x1p1023;
+    B << 0x1p-176, 0.0;
+    C << 0x1p600, 0.0;
+    verify(scalar_system(0x1p1023, 0x1p-176, 0x1p600, 0.0),
+           scalar_system(0.0, 0.0, 0.0, 0x1p600), A, B, C, 0.0);
+    check(throws_invalid([&] {
+        (void)negative_feedback(scalar_system(0.0, 0x1p-176, 0x1p600, 0.0),
+                                scalar_system(0.0, 0.0, 0.0, 0x1p600));
+    }), "Truly nonrepresentable final scalar feedback coefficient is rejected");
+
+    bool singular = false;
+    try {
+        (void)negative_feedback(scalar_system(0.0, 1.0, 1.0, 1.0),
+                                scalar_system(0.0, 1.0, 1.0, -1.0));
+    } catch (const std::runtime_error&) {
+        singular = true;
+    }
+    check(singular, "Exact zero SISO loop denominator still rejects feedback");
+}
+
+// Independent component evaluation on each basis vector. Long double is
+// deliberately only a reference for these well-scaled (per-channel) cases.
+// Direct y=(Cp*xp+dp*(r-Cc*xc))/delta avoids the cancellation under test.
+void independent_channel_reference(const ContinuousStateSpace& plant,
+                                   const ContinuousStateSpace& controller,
+                                   const ContinuousStateSpace& closed) {
+    const auto np = plant.A.rows(), nc = controller.A.rows(), m = plant.D.rows();
+    using LongVector = Eigen::Matrix<long double, Eigen::Dynamic, 1>;
+    for (Eigen::Index col = 0; col < np + nc + m; ++col) {
+        LongVector xp = LongVector::Zero(np), xc = LongVector::Zero(nc), r = LongVector::Zero(m);
+        if (col < np) xp(col) = 1;
+        else if (col < np + nc) xc(col - np) = 1;
+        else r(col - np - nc) = 1;
+        const LongVector p = plant.C.cast<long double>() * xp;
+        const LongVector c = r - controller.C.cast<long double>() * xc;
+        LongVector u(m), y(m);
+        for (Eigen::Index k = 0; k < m; ++k) {
+            const long double dp = plant.D(k, k), dc = controller.D(k, k);
+            const long double den = std::fma(dp, dc, 1.0L);
+            u(k) = (c(k) - dc * p(k)) / den;
+            y(k) = (p(k) + dp * c(k)) / den;
+        }
+        const LongVector next_p = plant.A.cast<long double>() * xp + plant.B.cast<long double>() * u;
+        const LongVector next_c = controller.A.cast<long double>() * xc + controller.B.cast<long double>() * y;
+        const Vector state = col < np + nc ? Vector(closed.A.col(col)) : Vector(closed.B.col(col - np - nc));
+        const Vector output = col < np + nc ? Vector(closed.C.col(col)) : Vector(closed.D.col(col - np - nc));
+        const auto relative = [](double actual, long double expected) {
+            if (expected == 0.0L) return actual == 0.0;
+            return std::isfinite(actual) && std::abs((static_cast<long double>(actual) - expected) / expected) <= 5e-14L;
+        };
+        for (Eigen::Index i = 0; i < np; ++i)
+            check(relative(state(i), next_p(i)), "independent channel plant update");
+        for (Eigen::Index i = 0; i < nc; ++i)
+            check(relative(state(np+i), next_c(i)), "independent channel controller update");
+        for (Eigen::Index i = 0; i < m; ++i)
+            check(relative(output(i), y(i)), "independent channel output");
+    }
+}
+
+void independent_diagonal_feedback() {
+    // Two algebraic loops differ by 2^59 in scale but are independently
+    // invertible. Dynamic matrices are dense & unequal state dimensions.
+    const Eigen::Index np = 3, nc = 2, m = 4;
+    ContinuousStateSpace plant{-Matrix::Ones(np,np), Matrix::Ones(np,m),
+                               Matrix::Ones(m,np), Matrix::Zero(m,m)};
+    ContinuousStateSpace controller{-Matrix::Ones(nc,nc), Matrix::Ones(nc,m),
+                                    Matrix::Ones(m,nc), Matrix::Zero(m,m)};
+    plant.D.diagonal() << 0x1p30, 1.0, 0.5, 0.0;
+    controller.D.diagonal() << 0x1p30, 1.0, 0.0, 2.0;
+    plant.B(1,2)=0.125; plant.C(1,2)=0.5;
+    controller.B(0,3)=0.125; controller.C(2,1)=0.25;
+    const auto closed = negative_feedback(plant,controller);
+    independent_channel_reference(plant,controller,closed);
+    near(closed.C(0,0) * 0x1p60, 1.0, 2e-15, "strongly attenuated independent plant output retained");
+    const auto sampled = negative_feedback(discrete(plant,0.125), discrete(controller,0.125));
+    check(sampled.A == closed.A && sampled.B == closed.B && sampled.C == closed.C &&
+              sampled.D == closed.D && sampled.sample_time == 0.125,
+          "identical multi-loop coefficients in discrete time");
+
+    // At moderate gains LU previously accepted this input, but reconstructing
+    // the small Yp by adding the direct and feedback paths loses digits.
+    plant.D(0,0) = controller.D(0,0) = 0x1p14;
+    independent_channel_reference(plant,controller,negative_feedback(plant,controller));
+
+    // Two independent exact scalar denominators, one at the rounding limit:
+    // (1+2^-52)*(-1+2^-52)+1 = 2^-104. Do not rank it relative to its neighbor.
+    ContinuousStateSpace p{Matrix::Zero(2,2),Matrix::Identity(2,2),
+                           Matrix::Identity(2,2),Matrix::Identity(2,2)};
+    ContinuousStateSpace c = p;
+    p.D(0,0)=1.0+0x1p-52; c.D(0,0)=-1.0+0x1p-52;
+    const auto near_singular = negative_feedback(p,c);
+    independent_channel_reference(p,c,near_singular);
+    near(near_singular.C(0,0), 0x1p104, 0.0, "exact fused independent denominator");
+    near(near_singular.C(1,1), 0.5, 0.0, "neighbor's channel is unaffected by scaling");
+    p.D(0,0)=1.0; c.D(0,0)=-1.0;
+    bool singular = false;
+    try { (void)negative_feedback(p,c); }
+    catch (const std::runtime_error&) { singular = true; }
+    check(singular, "exactly singular independent loop is still rejected");
+
+    // A nonzero off-diagonal entry is not a diagonal loop, however small.
+    p.D.setIdentity(); c.D.setIdentity();
+    p.D(0,1)=0x1p-100;
+    const auto coupled=negative_feedback(p,c);
+    near(coupled.D(0,1), 0x1p-102, 0.0, "nonzero direct coupling is not dropped");
+
+    // The safe optimized envelope must not change the existing general
+    // path for an extreme but finite scale outside that envelope.
+    p.D.setIdentity(); c.D.setIdentity();
+    p.D(0,0)=0x1p200; c.D(0,0)=0x1p-200;
+    const auto fallback=negative_feedback(p,c);
+    near(fallback.D(0,0), 0x1p199, 0.0, "outside-envelope gain remains representable");
+}
+
 } // namespace
 
 int main() {
@@ -454,6 +687,9 @@ int main() {
         matrix_near(connected.D, Matrix::Zero(4, 2), 0.0, "empty cascade feedthrough");
         near(connected.sample_time, 0.125, 0.0, "empty cascade sample time");
     }
+    cascade_product_range();
+    scalar_feedback_range();
+    independent_diagonal_feedback();
     std::cout << "interconnection checks passed\n";
     return 0;
 }

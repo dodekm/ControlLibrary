@@ -243,6 +243,129 @@ void test_constrained_closed_loop() {
             "Thermal tracking with a known constant disturbance failed");
 }
 
+void test_projected_input_balance_certificate() {
+    // At equilibrium of the integrator, u = -d/B independent of x.
+    // A sub-tolerance input bound error amplified by B must not be hidden
+    // after clamping that candidate, even at a very large reference state.
+    for (double gain : {1e6, 1e8}) {
+        const DiscreteStateSpace model{scalar(1.), scalar(gain), scalar(1.), scalar(0.), 1.};
+        for (double side : {-1., 1.}) {
+            SteadyStateBounds bounds;
+            if (side > 0.) bounds.input_lower = scalar(0.);
+            else bounds.input_upper = scalar(0.);
+            const PreparedSteadyStateTarget selector(model, scalar(1.), bounds);
+            for (double magnitude : {0.1, 1.}) {
+                for (auto mode : {SteadyStateTargetMode::nearest, SteadyStateTargetMode::exact}) {
+                    SteadyStateTargetRequest request;
+                    request.mode = mode;
+                    request.reference = scalar(1e6);
+                    request.state_offset = scalar(side * magnitude);
+                    const auto impossible = selector.solve(request);
+                    require(impossible.status == NumericalStatus::tolerance_not_met &&
+                                !impossible.target && !impossible.complete() &&
+                                std::abs(impossible.equilibrium_residual - magnitude) < 1e-12,
+                            "Clamping an amplified input error must not publish a false equilibrium");
+
+                    request.state_offset *= -1.;
+                    const auto feasible = selector.solve(request);
+                    const double expected = side * magnitude / gain;
+                    require(feasible.complete() && feasible.target &&
+                                std::abs(feasible.target->input(0) / expected - 1.) < 1e-8 &&
+                                std::abs(feasible.target->state(0) - 1e6) < 1e-6 &&
+                                feasible.equilibrium_residual < 1e-8,
+                            "Feasible mirrored offsets retain the analytical balance target");
+                    require(std::abs(gain * feasible.target->input(0) +
+                                     request.state_offset(0)) < 1e-8,
+                            "Independent integrator equilibrium reference");
+                }
+            }
+        }
+    }
+
+    // Near-integrating dynamics have a small but nonzero balance coefficient.
+    // Powers of two give an exact independent physical reference.
+    const DiscreteStateSpace model{scalar(1. - 0x1p-20), scalar(0x1p20),
+                                   scalar(1.), scalar(0.), 1.};
+    SteadyStateBounds bounds;
+    bounds.input_lower = scalar(0.);
+    const PreparedSteadyStateTarget selector(model, scalar(1.), bounds);
+    SteadyStateTargetRequest request;
+    request.reference = scalar(0x1p20);
+    request.state_offset = scalar(.25);
+    for (auto mode : {SteadyStateTargetMode::nearest, SteadyStateTargetMode::exact}) {
+        request.mode = mode;
+        const auto result = selector.solve(request);
+        require(result.complete() && result.target &&
+                    std::abs(result.target->state(0) - 0x1p20) < 1e-6 &&
+                    std::abs(result.target->input(0) - .75 * 0x1p-20) < 1e-12 &&
+                    result.equilibrium_residual < 1e-8,
+                "A valid near-integrator equilibrium remains verifiable");
+    }
+}
+
+void test_exact_physical_certification_after_cancellation() {
+    const double h=0x1p60;
+    const Vector one=scalar(1.0);
+    SteadyStateBounds fixed;
+    fixed.state_lower=fixed.state_upper=one;
+    fixed.input_lower=fixed.input_upper=one;
+    // Fixed x=u=1 and state_offset=1 give a genuine equilibrium of Ax+Bu=0.
+    // Its exact output H*x + u - H is 1, not the rounded expression 0.
+    // An exact request for y=0 must not publish that target.
+    const DiscreteStateSpace output_plant{scalar(0.0),scalar(0.0),scalar(h),scalar(1.0),1.0};
+    const PreparedSteadyStateTarget output_selector(output_plant,one,fixed);
+    SteadyStateTargetRequest request;
+    request.mode=SteadyStateTargetMode::exact;request.reference=scalar(0.0);
+    request.state_offset=one;request.output_offset=scalar(-h);
+    const auto wrong_output=output_selector.solve(request);
+    require(wrong_output.status==NumericalStatus::tolerance_not_met && !wrong_output.target &&
+                wrong_output.equilibrium_residual==0.0 && wrong_output.output_error==1.0,
+            "Large cancelling output terms must not certify a false exact reference");
+    // An output may round to the exact reference yet have a represented
+    // physical tracking defect. The default relative tolerance permits this
+    // example, but the diagnostic must not silently report zero.
+    request.reference=scalar(h);request.output_offset=scalar(0.0);
+    const auto tolerated=output_selector.solve(request);
+    require(tolerated.complete() && tolerated.target && tolerated.target->output(0)==h &&
+                tolerated.output_error==1.0,
+            "Physical output error is retained before rounding a large returned output");
+    // Here the rounded output equals the requested/upper-bound value 1,
+    // but its exact excess is twice the explicitly requested absolute tolerance.
+    QuadraticProgramOptions strict;
+    strict.absolute_tolerance=0x1p-55;strict.relative_tolerance=0.0;
+    const DiscreteStateSpace tied_plant{scalar(0.0),scalar(0.0),scalar(1.0),scalar(0x1p-54),1.0};
+    const PreparedSteadyStateTarget tied_selector(tied_plant,one,fixed,{},strict);
+    request.reference=one;
+    const auto tied=tied_selector.solve(request);
+    require(tied.status==NumericalStatus::tolerance_not_met && !tied.target &&
+                tied.output_error==0x1p-54,
+            "Rounded output tie cannot hide a true exact-reference violation beyond tolerance");
+
+    // Conversely H*x + u - H=1 really does reproduce the fixed state 1.
+    // Forming either I-A or the physical next state in binary64 loses the
+    // identity/small input, but the original equation has zero defect.
+    const DiscreteStateSpace balance_plant{scalar(h),scalar(1.0),scalar(1.0),scalar(0.0),1.0};
+    const PreparedSteadyStateTarget balance_selector(balance_plant,one,fixed);
+    request.state_offset=scalar(-h);request.output_offset=scalar(0.0);request.reference=one;
+    const auto valid=balance_selector.solve(request);
+    require(valid.complete() && valid.target && valid.equilibrium_residual==0.0 &&
+                valid.target->state(0)==1.0 && valid.target->input(0)==1.0 && valid.target->output(0)==1.0,
+            "Exact original physical balance must recover a feasible cancelling equilibrium");
+    // Strictly triangular nilpotent A with fixed state x=[0,1,1,1].
+    // The true first update is H+1-H=1, so that state's equilibrium
+    // defect is one even though both rounded row evaluations give zero.
+    Matrix a=Matrix::Zero(4,4);a.row(0)<<0.0,h,1.0,-h;
+    Vector x=Vector::Ones(4);x(0)=0.0;
+    fixed.state_lower=fixed.state_upper=x;
+    const DiscreteStateSpace coupled{a,Matrix::Zero(4,1),Matrix::Zero(1,4),scalar(0.0),1.0};
+    const PreparedSteadyStateTarget coupled_selector(coupled,one,fixed);
+    request.reference=scalar(0.0);request.state_offset=x;
+    const auto wrong_balance=coupled_selector.solve(request);
+    require(wrong_balance.status==NumericalStatus::tolerance_not_met && !wrong_balance.target &&
+                wrong_balance.equilibrium_residual==1.0 && wrong_balance.output_error==0.0,
+            "Large cancelling balance terms must not certify a false physical equilibrium");
+}
+
 void test_no_target_on_failure() {
     auto model = thermal_model();
     auto options = accurate();
@@ -262,6 +385,75 @@ void test_no_target_on_failure() {
     const auto overflow = PreparedSteadyStateTarget(thermal_model(), scalar(2.)).solve(request);
     require(overflow.status == NumericalStatus::numerical_failure && !overflow.target,
             "Nonfinite objective passed");
+}
+
+void test_autonomous_zero_input_target() {
+    // Unique autonomous forced equilibrium: (1-.5)x=1, y=3x+.25.
+    const DiscreteStateSpace stable{Matrix::Constant(1,1,.5),Matrix(1,0),
+        Matrix::Constant(1,1,3.),Matrix(1,0),1.};
+    const PreparedSteadyStateTarget stable_selector(stable,scalar(1.),{},{},accurate());
+    SteadyStateTargetRequest request;request.reference=scalar(4.);
+    request.state_offset=scalar(1.);request.output_offset=scalar(.25);
+    auto fit=stable_selector.solve(request);
+    require(fit.complete()&&fit.target&&fit.target->input.size()==0&&
+        std::abs(fit.target->state(0)-2.)<1e-8&&std::abs(fit.target->output(0)-6.25)<1e-8&&
+        fit.equilibrium_residual<1e-8&&std::abs(fit.output_error-2.25)<1e-8,
+        "Autonomous unique equilibrium and nearest output residual");
+    request.mode=SteadyStateTargetMode::exact;request.reference=scalar(6.25);
+    fit=stable_selector.solve(request);
+    require(fit.complete()&&fit.target&&fit.target->input.size()==0&&fit.output_error<1e-8,
+        "Autonomous exact attainable reference");
+    request.reference=scalar(4.);fit=stable_selector.solve(request);
+    require((fit.status==NumericalStatus::infeasible||fit.status==NumericalStatus::max_iterations)&&!fit.target,"Autonomous exact incompatible reference has no verified target");
+    request.mode=SteadyStateTargetMode::nearest;
+    SteadyStateBounds impossible;impossible.state_upper=scalar(1.);
+    fit=PreparedSteadyStateTarget(stable,scalar(1.),impossible,{},accurate()).solve(request);
+    require((fit.status==NumericalStatus::infeasible||fit.status==NumericalStatus::max_iterations)&&!fit.target,"Autonomous equilibrium incompatible state bound has no verified target");
+    impossible={};impossible.output_upper=scalar(6.);
+    fit=PreparedSteadyStateTarget(stable,scalar(1.),impossible,{},accurate()).solve(request);
+    require((fit.status==NumericalStatus::infeasible||fit.status==NumericalStatus::max_iterations)&&!fit.target,"Autonomous equilibrium incompatible output bound has no verified target");
+
+    // Existing QP semantics distinguish an explicit output-box
+    // contradiction from an unresolved general inconsistent solve.
+    request.mode=SteadyStateTargetMode::exact;request.reference=scalar(7.);
+    fit=PreparedSteadyStateTarget(stable,scalar(1.),impossible,{},accurate()).solve(request);
+    require(fit.status==NumericalStatus::infeasible&&!fit.target,"Autonomous exact reference outside explicit output box is certified infeasible");
+    auto short_budget=accurate();short_budget.max_iterations=1;
+    request.mode=SteadyStateTargetMode::nearest;request.reference=scalar(4.);
+    fit=PreparedSteadyStateTarget(stable,scalar(1.),{},{},short_budget).solve(request);
+    require(fit.status==NumericalStatus::max_iterations&&!fit.target,"Autonomous small actual QP budget provides no target or infeasibility certificate");
+
+    // Free equilibrium coordinate: x_1 can be selected subject to bounds,
+    // x_2=2 is fixed by the offset. C=[1 1;0 2].
+    DiscreteStateSpace mixed{Matrix::Zero(2,2),Matrix(2,0),Matrix(2,2),Matrix(2,0),1.};
+    mixed.A.diagonal()<<1.,.5;mixed.C<<1.,1.,0.,2.;
+    SteadyStateBounds box;box.state_lower.resize(2);box.state_upper.resize(2);
+    box.state_lower<<-1.,-5.;box.state_upper<<1.,5.;
+    const PreparedSteadyStateTarget mixed_selector(mixed,Vector::Ones(2),box,{},accurate());
+    SteadyStateTargetRequest r;r.reference.resize(2);r.reference<<5.,4.;r.state_offset.resize(2);r.state_offset<<0.,1.;
+    auto m=mixed_selector.solve(r);
+    require(m.complete()&&m.target&&m.target->input.size()==0&&
+        std::abs(m.target->state(0)-1.)<1e-8&&std::abs(m.target->state(1)-2.)<1e-8&&
+        std::abs(m.target->output(0)-3.)<1e-8&&std::abs(m.target->output(1)-4.)<1e-8&&std::abs(m.output_error-2.)<1e-8,
+        "Autonomous free-coordinate weighted nearest projection");
+    r.mode=SteadyStateTargetMode::exact;r.reference(0)=3.;m=mixed_selector.solve(r);
+    require(m.complete()&&m.target&&m.target->input.size()==0&&m.output_error<1e-8,"Autonomous exact bounded free equilibrium");
+    r.reference(0)=5.;m=mixed_selector.solve(r);
+    require((m.status==NumericalStatus::infeasible||m.status==NumericalStatus::max_iterations)&&!m.target,"Autonomous exact outside free equilibrium box has no verified target");
+    r.mode=SteadyStateTargetMode::nearest;r.state_offset(0)=1.;m=mixed_selector.solve(r);
+    require(m.status==NumericalStatus::infeasible&&!m.target,"Autonomous inconsistent zero balance row");
+
+    // The feature does not reinterpret any nonempty input-specific
+    // vectors as ignored data or weaken the required output dimension.
+    require_invalid([&]{PreparedSteadyStateTarget bad(stable,scalar(1.),{},scalar(1.));});
+    SteadyStateBounds wrong;wrong.input_lower=scalar(0.);
+    require_invalid([&]{PreparedSteadyStateTarget bad(stable,scalar(1.),wrong);});
+    wrong={};wrong.input_upper=scalar(1.);
+    require_invalid([&]{PreparedSteadyStateTarget bad(stable,scalar(1.),wrong);});
+    request.preferred_input=scalar(0.);require_invalid([&]{stable_selector.solve(request);});
+    require_invalid([&]{PreparedSteadyStateTarget bad(stable,scalar(0.));});
+    DiscreteStateSpace no_output{Matrix::Identity(1,1),Matrix(1,0),Matrix(0,1),Matrix(0,0),1.};
+    require_invalid([&]{PreparedSteadyStateTarget bad(no_output,Vector{});});
 }
 
 void test_invalid_data() {
@@ -294,6 +486,9 @@ int main() {
     test_gapped_bounds_and_exact_reuse();
     test_unbounded_input_step_budget();
     test_constrained_closed_loop();
+    test_projected_input_balance_certificate();
+    test_exact_physical_certification_after_cancellation();
     test_no_target_on_failure();
     test_invalid_data();
+    test_autonomous_zero_input_target();
 }

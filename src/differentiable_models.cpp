@@ -35,50 +35,89 @@ bool valid_block(const Matrix& block, Eigen::Index rows, Eigen::Index columns) {
     return block.rows() == rows && block.cols() == columns;
 }
 
-void validate_jacobian(const ModelJacobian& derivative, const TimedOperatingPoint& point,
-                       Eigen::Index rows) {
+void validate_jacobian_shapes(const ModelJacobian& derivative, const TimedOperatingPoint& point,
+                              Eigen::Index rows) {
     if (!valid_block(derivative.state, rows, point.state.size()) ||
         !valid_block(derivative.input, rows, point.input.size()) ||
         !valid_block(derivative.parameters, rows, point.parameters.size())) {
         throw std::invalid_argument("Invalid model Jacobian block shapes");
     }
+}
+
+void validate_jacobian(const ModelJacobian& derivative, const TimedOperatingPoint& point,
+                       Eigen::Index rows) {
+    validate_jacobian_shapes(derivative, point, rows);
     if (!derivative.state.allFinite() || !derivative.input.allFinite() ||
         !derivative.parameters.allFinite()) {
         throw NonfiniteEvaluation("Nonfinite function value or Jacobian");
     }
 }
 
+// State-only and state/parameter algorithms condition on the prescribed
+// coordinates. A full supplied derivative must still have the declared
+// shapes, but a singular partial derivative in a held direction is not
+// part of the mathematical derivative being used. Keep the public full
+// evaluation strict and do not rescue nonfinite requested partials.
+ModelEvaluation supplied_requested_jacobian(const DifferentiableModelMap& function,
+                                             const TimedOperatingPoint& point,
+                                             bool include_parameters) {
+    validate_point(point);
+    if (!function.value) {
+        throw std::invalid_argument("A model map requires a value callback");
+    }
+    const double t = point.time;
+    const auto& x = point.state;
+    const auto& u = point.input;
+    const auto& p = point.parameters;
+    ModelEvaluation result = function.jacobian
+        ? ModelEvaluation{function.value(t, x, u, p), function.jacobian(t, x, u, p)}
+        : function.joint(t, x, u, p);
+    validate_jacobian_shapes(result.jacobian, point, result.value.size());
+    if (!result.value.allFinite() || !result.jacobian.state.allFinite() ||
+        (include_parameters && !result.jacobian.parameters.allFinite())) {
+        throw NonfiniteEvaluation("Nonfinite function value or requested model Jacobian");
+    }
+    return result;
+}
+
+enum class DifferenceBlocks { all, state, state_and_parameters, state_and_input, parameters_only, input_only };
+
 ModelEvaluation finite_difference_model_jacobian(const DifferentiableModelMap& function,
                                                  const TimedOperatingPoint& point,
                                                  const DifferentiationOptions& options,
-                                                 Eigen::Index known_rows = -1,
-                                                 bool state_only = false) {
+                                                 const Vector* known_value = nullptr,
+                                                 DifferenceBlocks blocks = DifferenceBlocks::all) {
     const Eigen::Index n = point.state.size();
-    const Eigen::Index m = state_only ? 0 : point.input.size();
-    const Eigen::Index p = state_only ? 0 : point.parameters.size();
-    const Eigen::Index total = n + m + p;
-    if (!std::isfinite(options.relative_step) || options.relative_step <= 0 ||
-        (options.scales.size() &&
-         (options.scales.size() != total || !options.scales.allFinite() ||
-          (options.scales.array() <= 0).any()))) {
-        throw std::invalid_argument("Invalid finite-difference argument or scaling");
-    }
+    const bool vary_state = blocks != DifferenceBlocks::parameters_only &&
+                            blocks != DifferenceBlocks::input_only;
+    const bool vary_input = blocks == DifferenceBlocks::all ||
+                            blocks == DifferenceBlocks::state_and_input ||
+                            blocks == DifferenceBlocks::input_only;
+    const bool vary_parameters = blocks == DifferenceBlocks::all ||
+                                blocks == DifferenceBlocks::state_and_parameters ||
+                                blocks == DifferenceBlocks::parameters_only;
+    const Eigen::Index m = vary_input ? point.input.size() : 0;
+    const Eigen::Index p = vary_parameters ? point.parameters.size() : 0;
+    // Even when a block is held fixed, physical scales keep their public [x, u, p] order.
+    const Eigen::Index parameter_offset = n + point.input.size();
+    const Eigen::Index total = parameter_offset + point.parameters.size();
+    detail::validate_numeric_model_difference_options(total, options);
 
     Vector state = point.state;
-    Vector input = state_only ? Vector() : point.input;
-    Vector parameters = state_only ? Vector() : point.parameters;
-    const Vector& input_argument = state_only ? point.input : input;
-    const Vector& parameter_argument = state_only ? point.parameters : parameters;
+    Vector input = vary_input ? point.input : Vector();
+    Vector parameters = vary_parameters ? point.parameters : Vector();
+    const Vector& input_argument = vary_input ? input : point.input;
+    const Vector& parameter_argument = vary_parameters ? parameters : point.parameters;
     Vector value;
-    Eigen::Index rows = known_rows;
-    if (known_rows < 0) {
+    if (!known_value)
         value = function.value(point.time, state, input_argument, parameter_argument);
-        if (!value.allFinite()) {
-            throw NonfiniteEvaluation("Nonfinite function value at the differentiation point");
-        }
-        rows = value.size();
-    }
-    ModelEvaluation result{std::move(value), {Matrix(rows, n), Matrix(rows, m), Matrix(rows, p)}};
+    const Vector& checked = known_value ? *known_value : value;
+    if (!checked.allFinite())
+        throw NonfiniteEvaluation("Nonfinite function value at the differentiation point");
+    const Eigen::Index rows = checked.size();
+    ModelEvaluation result{std::move(value),
+                           {Matrix(rows, vary_state ? n : 0), Matrix(rows, m), Matrix(rows, p)}};
+    const Vector& nominal_value = known_value ? *known_value : result.value;
 
     auto differentiate_block = [&](Vector& argument, Eigen::Index first_coordinate,
                                    Matrix& jacobian) {
@@ -101,13 +140,15 @@ ModelEvaluation finite_difference_model_jacobian(const DifferentiableModelMap& f
             if (!left.allFinite() || !right.allFinite()) {
                 throw NonfiniteEvaluation("Finite differences encountered nonfinite values");
             }
-            detail::difference_column(jacobian.col(j), right, left, interval);
+            detail::difference_column_at_center(jacobian.col(j), right, left,
+                                                nominal_value, nominal, interval);
         }
     };
 
-    differentiate_block(state, 0, result.jacobian.state);
+    if (vary_state)
+        differentiate_block(state, 0, result.jacobian.state);
     differentiate_block(input, n, result.jacobian.input);
-    differentiate_block(parameters, n + m, result.jacobian.parameters);
+    differentiate_block(parameters, parameter_offset, result.jacobian.parameters);
     return result;
 }
 
@@ -167,41 +208,152 @@ ModelEvaluation evaluate_model_jacobian(const DifferentiableModelMap& function,
     return result;
 }
 
-ModelJacobian detail::jacobian_at_known_value(const DifferentiableModelMap& function,
-                                            const TimedOperatingPoint& point, Eigen::Index rows) {
+detail::StateInputJacobian detail::state_input_jacobian_at_known_value(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point,
+    const Eigen::Ref<const Vector>& value) {
     validate_point(point);
-    if (function.jacobian) {
-        auto jacobian = function.jacobian(point.time, point.state, point.input, point.parameters);
-        validate_jacobian(jacobian, point, rows);
-        return jacobian;
-    }
-    if (function.joint) {
-        auto evaluation = evaluate_model_jacobian(function, point);
-        if (evaluation.value.size() != rows) {
-            throw std::invalid_argument("Joint model value has unexpected dimension");
+    const Eigen::Index rows = value.size();
+    if (function.jacobian || function.joint) {
+        ModelJacobian jacobian;
+        if (function.jacobian) {
+            // The value was already obtained by the nominal rollout.
+            jacobian = function.jacobian(point.time, point.state, point.input, point.parameters);
+        } else {
+            auto evaluation = function.joint(point.time, point.state, point.input, point.parameters);
+            if (evaluation.value.size() != rows)
+                throw std::invalid_argument("Joint model value has unexpected dimension");
+            if (!evaluation.value.allFinite())
+                throw NonfiniteEvaluation("Nonfinite model value or Jacobian");
+            jacobian = std::move(evaluation.jacobian);
         }
-        return std::move(evaluation.jacobian);
+        // Parameters are fixed in the trajectory optimization. Their
+        // declared block shape remains mandatory, while only the requested
+        // state and input partial derivatives must be finite.
+        validate_jacobian_shapes(jacobian, point, rows);
+        if (!jacobian.state.allFinite() || !jacobian.input.allFinite())
+            throw NonfiniteEvaluation("Nonfinite requested model Jacobian");
+        return {std::move(jacobian.state), std::move(jacobian.input)};
     }
-    auto evaluation = finite_difference_model_jacobian(function, point, {}, rows);
-    validate_jacobian(evaluation.jacobian, point, rows);
-    return std::move(evaluation.jacobian);
+    // Reuse the cached transition for nonuniform probes and hold the model's
+    // parameters fixed, avoiding 2*q irrelevant evaluations per transition.
+    const Vector nominal_value = value;
+    auto evaluation = finite_difference_model_jacobian(function, point, {}, &nominal_value,
+                                                       DifferenceBlocks::state_and_input);
+    if (!evaluation.jacobian.state.allFinite() || !evaluation.jacobian.input.allFinite())
+        throw NonfiniteEvaluation("Nonfinite function value or requested model Jacobian");
+    return {std::move(evaluation.jacobian.state), std::move(evaluation.jacobian.input)};
 }
 
 detail::StateJacobianEvaluation detail::evaluate_model_state_jacobian(
     const DifferentiableModelMap& function, const TimedOperatingPoint& point) {
     if (function.jacobian || function.joint) {
-        auto evaluation = evaluate_model_jacobian(function, point);
+        auto evaluation = supplied_requested_jacobian(function, point, false);
         return {std::move(evaluation.value), std::move(evaluation.jacobian.state)};
     }
     validate_point(point);
     if (!function.value) {
         throw std::invalid_argument("A model map requires a value callback");
     }
-    auto evaluation = finite_difference_model_jacobian(function, point, {}, -1, true);
+    auto evaluation = finite_difference_model_jacobian(
+        function, point, {}, nullptr, DifferenceBlocks::state);
     if (!evaluation.jacobian.state.allFinite()) {
         throw NonfiniteEvaluation("Nonfinite function value or Jacobian");
     }
     return {std::move(evaluation.value), std::move(evaluation.jacobian.state)};
+}
+
+Matrix detail::evaluate_numeric_model_state_jacobian_at_known_value(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point, const Vector& value) {
+    validate_point(point);
+    if (!function.value || function.jacobian || function.joint) {
+        throw std::invalid_argument("Known-value numerical state derivative requires a value-only map");
+    }
+    auto evaluation = finite_difference_model_jacobian(function, point, {}, &value,
+                                                        DifferenceBlocks::state);
+    if (!evaluation.jacobian.state.allFinite()) {
+        throw NonfiniteEvaluation("Nonfinite function value or state Jacobian");
+    }
+    return std::move(evaluation.jacobian.state);
+}
+
+ModelJacobian detail::evaluate_numeric_model_jacobian_at_known_value(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point, const Vector& value,
+    bool include_parameters) {
+    validate_point(point);
+    if (!function.value || function.jacobian || function.joint) {
+        throw std::invalid_argument("Known-value numerical derivative requires a value-only map");
+    }
+    auto evaluation = finite_difference_model_jacobian(function, point, {}, &value,
+        include_parameters ? DifferenceBlocks::all : DifferenceBlocks::state_and_input);
+    if (!evaluation.jacobian.state.allFinite() || !evaluation.jacobian.input.allFinite() ||
+        (include_parameters && !evaluation.jacobian.parameters.allFinite())) {
+        throw NonfiniteEvaluation("Nonfinite function value or requested model Jacobian");
+    }
+    return std::move(evaluation.jacobian);
+}
+
+detail::StateParameterEvaluation detail::evaluate_model_state_parameter_jacobian(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point,
+    const DifferentiationOptions& options) {
+    ModelEvaluation result;
+    if (function.jacobian || function.joint) {
+        result = supplied_requested_jacobian(function, point, true);
+    } else {
+        validate_point(point);
+        if (!function.value) {
+            throw std::invalid_argument("A model map requires a value callback");
+        }
+        result = finite_difference_model_jacobian(function, point, options, nullptr,
+                                                  DifferenceBlocks::state_and_parameters);
+        if (!result.jacobian.state.allFinite() || !result.jacobian.parameters.allFinite()) {
+            throw NonfiniteEvaluation("Nonfinite function value or Jacobian");
+        }
+    }
+    return {std::move(result.value), std::move(result.jacobian.state),
+            std::move(result.jacobian.parameters)};
+}
+
+detail::ParameterEvaluation detail::evaluate_numeric_model_parameter_jacobian(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point,
+    const DifferentiationOptions& options) {
+    validate_point(point);
+    if (!function.value || function.jacobian || function.joint) {
+        throw std::invalid_argument("Fixed-state numerical parameter derivative requires a value-only map");
+    }
+    auto result = finite_difference_model_jacobian(function, point, options, nullptr,
+                                                   DifferenceBlocks::parameters_only);
+    if (!result.jacobian.parameters.allFinite()) {
+        throw NonfiniteEvaluation("Nonfinite function value or parameter Jacobian");
+    }
+    return {std::move(result.value), std::move(result.jacobian.parameters)};
+}
+
+ModelEvaluation detail::evaluate_numeric_model_state_input_jacobian(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point) {
+    validate_point(point);
+    if (!function.value || function.jacobian || function.joint) {
+        throw std::invalid_argument("Fixed-parameter numerical derivative requires a value-only map");
+    }
+    auto evaluation = finite_difference_model_jacobian(function, point, {}, nullptr,
+                                                        DifferenceBlocks::state_and_input);
+    if (!evaluation.jacobian.state.allFinite() || !evaluation.jacobian.input.allFinite()) {
+        throw NonfiniteEvaluation("Nonfinite function value or requested model Jacobian");
+    }
+    return evaluation;
+}
+
+ModelEvaluation detail::evaluate_numeric_model_input_jacobian(
+    const DifferentiableModelMap& function, const TimedOperatingPoint& point) {
+    validate_point(point);
+    if (!function.value || function.jacobian || function.joint) {
+        throw std::invalid_argument("Fixed-state numerical input derivative requires a value-only map");
+    }
+    auto evaluation = finite_difference_model_jacobian(function, point, {}, nullptr,
+                                                        DifferenceBlocks::input_only);
+    if (!evaluation.jacobian.input.allFinite()) {
+        throw NonfiniteEvaluation("Nonfinite function value or input Jacobian");
+    }
+    return evaluation;
 }
 
 TimedContinuousLinearization linearize(const TimedContinuousSystem& model,

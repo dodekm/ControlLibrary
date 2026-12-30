@@ -37,6 +37,9 @@ struct ParameterInformation {
 
 /// @brief Assess local parameter identifiability at a fixed experiment and parameter vector.
 /// The result uses the SVD of the whitened sensitivity matrix scaled by the supplied parameter scales.
+/// Near-singular correlated covariance is checked in reversible original binary units.
+/// Two/three-observation principal minors and conditional numerators are evaluated with
+/// exact signed products; an unresolved larger covariance cannot supply a valid SPD metric.
 /// The Fisher interpretation assumes the specified noise covariance is fixed and independent of the model parameters.
 /// @param output_jacobian Finite sensitivity matrix with observation rows and parameter columns.
 /// @param options Observation covariance, parameter scaling and rank cutoff.

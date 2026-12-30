@@ -55,6 +55,9 @@ struct MovingHorizonEstimationResult {
 /// @brief Minimize half the sum of squared whitened arrival, transition and measurement residuals.
 /// The arrival distribution summarizes earlier information. Missing measurement samples
 /// omit the corresponding residuals. The optimizer returns a local result.
+/// Exactly symmetric coupled two- and three-coordinate covariance blocks
+/// additionally require positive exact represented Sylvester minors before any
+/// model evaluation, including blocks whose residuals are omitted.
 /// @param problem Model, data, covariances and optional state bounds for the window.
 /// @param initial_states Optional state guess at each node. Empty repeats the arrival mean before projection.
 /// @param options Local nonlinear programming options.

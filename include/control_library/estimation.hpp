@@ -41,6 +41,8 @@ class DiscreteObserver {
     /// @param input Input applied on interval k and used for direct feedthrough.
     /// @param measurement Output measured at node k.
     /// @return Node k+1 estimate. Numerical failure retains the previous state.
+    /// @note Severe cancellation or nonfinite intermediate products in the linear innovation
+    ///       are re-evaluated with an exact binary product sum.
     EstimatorResult step(const Vector& input, const Vector& measurement);
     /// @brief Borrow the current estimate until the next successful mutation.
     /// @return Reference to the stored state vector.
@@ -74,11 +76,21 @@ class KalmanFilter {
     /// @brief Advance the state and covariance by one sample.
     /// @param input Input applied on the transition interval.
     /// @return Prediction or the retained estimate with a numerical failure status.
+    /// @note Severe state-sum cancellation, subnormal loss and nonfinite intermediate
+    /// products are guarded by exact represented signed-product replay; covariance is unchanged.
     EstimatorResult predict(const Vector& input);
     /// @brief Correct the current estimate using the innovation @f$y-C\hat{x}-Du@f$.
     /// @param measurement Output at the current estimate time.
     /// @param input Input present when the output was sampled.
     /// @return Posterior estimate or the retained estimate on numerical failure.
+    /// @note Severe cancellation or nonfinite intermediate products in the linear innovation
+    ///       are re-evaluated with an exact binary product sum. For structurally independent
+    ///       linear scalar channels, severe finite posterior-mean cancellation may be
+    ///       replayed in the original information form including known feedthrough.
+    ///       Coupled single-output linear state correction can also replay the
+    ///       original terms with the represented gain when state cancellation,
+    ///       a nonfinite intermediate or tiny-innovation rounding loss is indicated;
+    ///       covariance arithmetic is unchanged.
     EstimatorResult correct(const Vector& measurement, const Vector& input);
     /// @brief Correct the current estimate when the plant has zero direct feedthrough.
     /// @param measurement Measured output at the current estimate time.

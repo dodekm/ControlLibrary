@@ -106,6 +106,8 @@ struct InverseKinematicsResult {
 ///
 /// Rotation uses the principal logarithm of R_target * R_current^T in the base frame. Its branch at
 /// an error of pi and local minima can affect convergence. The optimization has no joint limits.
+/// An empty chain has one fixed tool pose; its empty configuration is checked
+/// directly against both pose tolerances, with zero iterations.
 /// @param chain Serial kinematic model.
 /// @param target Desired pose of the tool frame expressed in the base frame.
 /// @param initial_configuration Seed with one position per joint.

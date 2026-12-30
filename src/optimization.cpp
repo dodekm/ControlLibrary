@@ -1,15 +1,21 @@
 #include <control_library/optimization.hpp>
+#include <control_library/differentiation.hpp>
 
 #include "binary_fraction_product.hpp"
+#include "finite_difference_internal.hpp"
 #include "least_squares_detail.hpp"
 #include "projected_svd.hpp"
+#include "quadratic_cost_accumulator.hpp"
 
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
 #include <Eigen/QR>
 #include <Eigen/SVD>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -60,9 +66,19 @@ LeastSquaresResult least_squares(const Matrix& design, const Vector& observation
         svd.setThreshold(rank_tolerance);
     }
     Vector solution = svd.solve(observations);
-    const double residual_norm = (design * solution - observations).stableNorm();
-    if (svd.info() != Eigen::Success || !solution.allFinite() || !std::isfinite(residual_norm)) {
+    double residual_norm = (design * solution - observations).stableNorm();
+    if (svd.info() != Eigen::Success || !solution.allFinite()) {
         throw std::runtime_error("Least-squares decomposition failed");
+    }
+    if (!std::isfinite(residual_norm)) {
+        // A finite 1-by-1 SVD coefficient can have a separately overflowing
+        // product but a finite complete signed residual. Recover only this
+        // scalar diagnostic before rejection; the SVD fit and rank stay
+        // unchanged, and the weighted wrapper still checks its own norm.
+        if (design.size() == 1)
+            residual_norm = std::abs(std::fma(design(0,0), solution(0), -observations(0)));
+        if (!std::isfinite(residual_norm))
+            throw std::runtime_error("Least-squares decomposition failed");
     }
     return {std::move(solution), svd.rank(), residual_norm};
 }
@@ -137,12 +153,487 @@ bool needs_weighted_range_recovery(const Matrix& design, const Vector& observati
             (weighted_observations.array().abs() < normal_min)).any();
 }
 
+using WeightedSum = detail::QuadraticCostAccumulator;
+
+// Keep residuals in mantissa/exponent form until the norm is reported. This
+// matters when several individually unrepresentable weighted residuals have
+// a representable aggregate, or when an unweighted residual is out of range.
+WeightedSum::Scaled weighted_scaled(double residual, double scale) {
+    if (residual == 0.0) return {};
+    int re = 0, se = 0, adjustment = 0;
+    const double r = std::frexp(residual, &re), w = std::frexp(scale, &se);
+    const double fraction = std::frexp(r * w, &adjustment);
+    return {fraction, re + se + adjustment};
+}
+
+WeightedSum::Scaled exact_weighted_row(const Matrix& design, const Vector& coefficients,
+                                       Eigen::Index i, double observation, double scale) {
+    // All products include the represented square-root weight before the
+    // exact signed sum is rounded to a scaled binary significand.
+    WeightedSum sum;
+    if (observation != 0.0)
+        sum.add(WeightedSum::split(observation), WeightedSum::split(1.0), scale, false);
+    for (Eigen::Index j = 0; j < design.cols(); ++j)
+        if (design(i,j) != 0.0 && coefficients(j) != 0.0)
+            sum.add(WeightedSum::split(design(i,j)), WeightedSum::split(coefficients(j)),
+                    -scale, false);
+    return sum.finish_scaled();
+}
+
+// Sum rounded products together with their exact FMA errors and the exact
+// FastTwoSum errors of the main reduction. Only the small correction is
+// rounded repeatedly. Its observed absolute term sum bounds that remaining
+// rounding error, so a resolved row can bypass the more expensive expansion.
+std::optional<double> compensated_weighted_residual(const Matrix& design,
+                                                   const Vector& coefficients,
+                                                   Eigen::Index i, double observation) {
+    if (design.cols() > 256 || std::abs(observation) > 0x1p960) return std::nullopt;
+    double high = observation, low = 0.0, error_magnitude = 0.0;
+    for (Eigen::Index j = 0; j < design.cols(); ++j) {
+        const double a = design(i,j), b = coefficients(j);
+        if (a == 0.0 || b == 0.0) continue;
+        const double product = -a * b;
+        if (!(std::abs(product) >= 0x1p-960 && std::abs(product) <= 0x1p960))
+            return std::nullopt;
+        const double product_error = std::fma(-a, b, -product);
+        double large = high, small = product;
+        if (std::abs(large) < std::abs(small)) std::swap(large, small);
+        const double next = large + small;
+        const double addition_error = small - (next - large);
+        high = next;
+        low += product_error + addition_error;
+        error_magnitude += std::abs(product_error) + std::abs(addition_error);
+    }
+    const double value = high + low;
+    if (error_magnitude == 0.0 && value == 0.0) return 0.0;
+    const double count = static_cast<double>(design.cols()) + 1.0;
+    // At most two rounding operations per term in the correction. The
+    // product guard excludes lost product-error bits and overflow; an
+    // additive allowance covers subnormal correction arithmetic.
+    const double bound = 8.0 * count *
+        (std::numeric_limits<double>::epsilon() * error_magnitude +
+         std::numeric_limits<double>::denorm_min());
+    if (std::abs(value) >= std::numeric_limits<double>::min() &&
+        bound < 1e-10 * std::abs(value))
+        return value;
+    return std::nullopt;
+}
+
+// A short row of ordinary-range products can be summed in a bounded exact
+// binary expansion. The product guard leaves all product-error bits in range;
+// FastTwoSum retains cancellation. Fall back to the scaled integer sum for
+// unusual products, wide rows or results close to the binary64 boundaries.
+std::optional<double> short_weighted_residual(const Matrix& design, const Vector& coefficients,
+                                              Eigen::Index i, double observation) {
+    if (design.cols() > 31 || std::abs(observation) > 0x1p960) return std::nullopt;
+    std::array<double,64> partials;
+    std::size_t used = 0;
+    const auto add = [&](double value) {
+        if (value == 0.0) return;
+        std::size_t kept = 0;
+        for (std::size_t k = 0; k < used; ++k) {
+            double previous = partials[k];
+            if (std::abs(value) < std::abs(previous)) std::swap(value, previous);
+            const double high = value + previous;
+            const double low = previous - (high - value);
+            if (low != 0.0) partials[kept++] = low;
+            value = high;
+        }
+        if (value != 0.0) partials[kept++] = value;
+        used = kept;
+    };
+    add(observation);
+    for (Eigen::Index j = 0; j < design.cols(); ++j) {
+        const double a = design(i,j), b = coefficients(j);
+        if (a == 0.0 || b == 0.0) continue;
+        const double product = -a * b;
+        if (!(std::abs(product) >= 0x1p-960 && std::abs(product) <= 0x1p960))
+            return std::nullopt;
+        add(product);
+        add(std::fma(-a, b, -product));
+    }
+    if (used == 0) return 0.0;
+    if (used == 1) return partials[0];
+    if (used == 2) return partials[0] + partials[1];
+    return std::nullopt;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+double physical_weighted_residual_norm(const Matrix& design, const Vector& observations,
+                                       const Vector& scale, const Vector& coefficients) {
+    double sum = 0.0, compensation = 0.0, ordinary_sum = 0.0, ordinary_compensation = 0.0;
+    int peak_exponent = 0;
+    const auto accumulate = [](double term, double& total, double& correction) {
+        const double adjusted = term - correction;
+        const double next = total + adjusted;
+        correction = (next - total) - adjusted;
+        total = next;
+    };
+    const auto add_scaled = [&](WeightedSum::Scaled residual) {
+        if (residual.fraction == 0.0) return;
+        if (sum == 0.0) peak_exponent = residual.exponent;
+        if (residual.exponent > peak_exponent) {
+            const int shift = 2 * (peak_exponent - residual.exponent);
+            sum = std::scalbn(sum, shift);
+            compensation = std::scalbn(compensation, shift);
+            peak_exponent = residual.exponent;
+        }
+        accumulate(std::scalbn(residual.fraction * residual.fraction,
+                               2 * (residual.exponent - peak_exponent)), sum, compensation);
+    };
+    for (Eigen::Index i = 0; i < design.rows(); ++i) {
+        if (scale(i) == 0.0) continue;
+        auto raw = compensated_weighted_residual(design, coefficients, i, observations(i));
+        if (!raw) raw = short_weighted_residual(design, coefficients, i, observations(i));
+        if (raw && (*raw == 0.0 || std::abs(*raw) >= std::numeric_limits<double>::min())) {
+            if (*raw == 0.0) continue;
+            const double weighted = *raw * scale(i);
+            // These squares and their sum are comfortably representable even
+            // for the maximum possible row count. The ordinary precise-fit
+            // path avoids exponent operations on every component.
+            if (std::abs(weighted) >= 0x1p-450 && std::abs(weighted) <= 0x1p450) {
+                accumulate(weighted * weighted, ordinary_sum, ordinary_compensation);
+                continue;
+            }
+            const auto scaled = weighted_scaled(*raw, scale(i));
+            if (scaled.exponent >= -1020 && scaled.exponent <= 1020) {
+                add_scaled(scaled);
+                continue;
+            }
+        }
+        add_scaled(exact_weighted_row(design, coefficients, i, observations(i), scale(i)));
+    }
+    if (sum == 0.0) return std::sqrt(ordinary_sum);
+    if (ordinary_sum != 0.0)
+        add_scaled(weighted_scaled(std::sqrt(ordinary_sum), 1.0));
+    return std::scalbn(std::sqrt(sum), peak_exponent);
+}
+
 bool is_symmetric(const Matrix& matrix) {
     return matrix.isApprox(matrix.transpose(), 1e-12);
 }
 
 Matrix symmetrize(const Matrix& matrix) {
     return 0.5 * matrix + 0.5 * matrix.transpose();
+}
+
+// RLS covariances live in heterogeneous parameter units. Preserve already
+// symmetric entries (including subnormals) and validate symmetry in local
+// standard-deviation units, not against an unrelated large variance.
+double rls_pair_mean(double a, double b) {
+    if (a == b) return a;
+    if ((a != 0.0 && std::abs(a) < 2.0 * std::numeric_limits<double>::min()) ||
+        (b != 0.0 && std::abs(b) < 2.0 * std::numeric_limits<double>::min()))
+        return 0.5 * (a + b);
+    return 0.5 * a + 0.5 * b;
+}
+
+bool validate_rls_covariance(Matrix& p) {
+    if ((p.diagonal().array() <= 0.0).any()) return false;
+    if (p.isDiagonal(0.0)) return true;
+    const Vector deviations = p.diagonal().cwiseSqrt();
+    Matrix normalized = Matrix::Identity(p.rows(), p.cols());
+    for (Eigen::Index j = 0; j < p.cols(); ++j) {
+        for (Eigen::Index i = 0; i < j; ++i) {
+            // Divide by the smaller deviation first. A valid covariance has
+            // |p_ij| <= deviations_i * deviations_j, so this ordering cannot
+            // erase a representable correlation or overflow its intermediate.
+            const double small = std::min(deviations(i), deviations(j));
+            const double large = std::max(deviations(i), deviations(j));
+            const double a = (p(i, j) / small) / large;
+            const double b = (p(j, i) / small) / large;
+            if (!std::isfinite(a) || !std::isfinite(b) || std::abs(a - b) > 1e-12)
+                return false;
+            const double mean = rls_pair_mean(p(i, j), p(j, i));
+            p(i, j) = p(j, i) = mean;
+            normalized(i, j) = normalized(j, i) = (mean / small) / large;
+        }
+    }
+    return normalized.allFinite() && Eigen::LLT<Matrix>(normalized).info() == Eigen::Success;
+}
+
+// Keep the signed integer work out of the normal 2D covariance check and
+// its callers' hot stack frames, including ordinary coupled updates.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool exact_rls_two_dimensional_psd(double a,double b,double c) {
+    using Sum=detail::QuadraticCostAccumulator;
+    Sum determinant;
+    determinant.add(Sum::split(a),Sum::split(c),1.,false);
+    determinant.add(Sum::split(b),Sum::split(b),-1.,false);
+    return determinant.finish_scaled().fraction>=0.;
+}
+
+// A finite symmetric 2x2 covariance is PSD iff the two variances and
+// principal determinant are nonnegative. Screen well-separated normal
+// products cheaply; the exact represented determinant decides close/range
+// cases rather than a rounded subtraction or an arbitrary tolerance.
+inline bool rls_two_dimensional_psd(const Matrix& p) {
+    const double a=p(0,0),b=p(0,1),c=p(1,1);
+    if(a<0.||c<0.)return false;
+    if(b==0.)return true;
+    const double product=a*c,square=b*b;
+    if(std::isnormal(product)&&std::isnormal(square)) {
+        const double difference=product-square;
+        const double bound=8.*std::numeric_limits<double>::epsilon()*std::max(product,square);
+        if(std::abs(difference)>bound)return difference>0.;
+    }
+    return exact_rls_two_dimensional_psd(a,b,c);
+}
+
+// A product of two binary64 significands has at most 106 bits. In this
+// guarded range the FMA rounding residual is exact, so no factor in the
+// following four/five-product signed sums is rounded away. Out-of-range
+// decompositions do not enter the recovery; it fails transactionally.
+struct RlsProductPair {double high{},low{};bool valid{true};};
+RlsProductPair rls_product_pair(double a,double b) {
+    if(a==0.||b==0.)return {};
+    const double p=a*b;
+    if(!(std::abs(p)>=0x1p-510&&std::abs(p)<=0x1p510))return {0.,0.,false};
+    return {p,std::fma(a,b,-p),true};
+}
+using RlsExactSum=detail::QuadraticCostAccumulator;
+void rls_add_product_pairs(RlsExactSum& sum,RlsProductPair a,RlsProductPair b,
+                           double weight,bool half=false) {
+    for(double left:{a.high,a.low})if(left!=0.)
+        for(double right:{b.high,b.low})if(right!=0.)
+            sum.add(RlsExactSum::split(left),RlsExactSum::split(right),weight,half);
+}
+bool rls_odd_significand(double value) {
+    const double x=std::abs(value);
+    if(x<std::numeric_limits<double>::min())
+        return (static_cast<std::uint64_t>(x/std::numeric_limits<double>::denorm_min())&1U)!=0;
+    int exponent=0;
+    const double f=std::frexp(x,&exponent);
+    return (static_cast<std::uint64_t>(std::scalbn(f,std::numeric_limits<double>::digits))&1U)!=0;
+}
+
+// For two coordinates, the covariance update has a cancellation-free
+// determinant form:
+// P+ = (lambda*P + det(P)*[[h1^2,-h0*h1],[-h0*h1,h0^2]]) /
+//      (lambda*(lambda+h^T P h)).
+// Compute its represented-input signed numerators and denominator exactly
+// from guarded FMA pairs, then certify adjacent binary64 quotient midpoints.
+// This cold repair runs only when a finite coupled 2D result is not PSD.
+// The result still must be PSD after rounding; no eigenvalue flooring or
+// unrequested alteration of the parameter update is performed.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool replay_rls_two_dimensional(const Matrix& prior,const Vector& h,double lambda,Matrix& result) {
+    if(!rls_two_dimensional_psd(prior))return false;
+    const double a=prior(0,0),b=prior(0,1),c=prior(1,1);
+    const auto ac=rls_product_pair(a,c),bb=rls_product_pair(b,b);
+    const auto la=rls_product_pair(lambda,a),lb=rls_product_pair(lambda,b),lc=rls_product_pair(lambda,c);
+    const auto hh0=rls_product_pair(h(0),h(0)),hh1=rls_product_pair(h(1),h(1)),hh01=rls_product_pair(h(0),h(1));
+    if(!ac.valid||!bb.valid||!la.valid||!lb.valid||!lc.valid||!hh0.valid||!hh1.valid||!hh01.valid)return false;
+    const auto discount=RlsExactSum::split(lambda);
+    const auto add_denominator=[&](RlsExactSum& sum,double weight,bool half){
+        sum.add(discount,discount,weight,half);
+        rls_add_product_pairs(sum,la,hh0,weight,half);
+        rls_add_product_pairs(sum,lb,hh01,weight,half);
+        rls_add_product_pairs(sum,lb,hh01,weight,half);
+        rls_add_product_pairs(sum,lc,hh1,weight,half);
+    };
+    RlsExactSum denominator;
+    add_denominator(denominator,1.,false);
+    const auto mass=denominator.finish_scaled();
+    if(!(mass.fraction>0.))return false;
+    const auto quotient=[&](double p,RlsProductPair pair,double sign){
+        RlsExactSum numerator;
+        if(p!=0.)numerator.add(discount,RlsExactSum::split(p),1.,false);
+        rls_add_product_pairs(numerator,ac,pair,sign);
+        rls_add_product_pairs(numerator,bb,pair,-sign);
+        auto copy=numerator;
+        const auto value=copy.finish_scaled();
+        if(value.fraction==0.)return 0.;
+        const double inf=std::numeric_limits<double>::infinity(),max=std::numeric_limits<double>::max();
+        const double end_gap=std::scalbn(1.,std::numeric_limits<double>::max_exponent-
+                                           std::numeric_limits<double>::digits);
+        double q=std::scalbn(value.fraction/mass.fraction,value.exponent-mass.exponent);
+        if(!std::isfinite(q))q=std::copysign(max,value.fraction);
+        for(int attempt=0;attempt<8;++attempt) {
+            const double up=std::nextafter(q,inf),down=std::nextafter(q,-inf);
+            const bool odd=rls_odd_significand(q);
+            const auto compare=[&](double gap){
+                auto difference=numerator;
+                if(q!=0.)add_denominator(difference,-q,false);
+                add_denominator(difference,-gap,true);
+                return difference.finish_scaled().fraction;
+            };
+            const double above=compare(std::isfinite(up)?up-q:end_gap);
+            if(above>0.||(above==0.&&odd)) {
+                if(!std::isfinite(up))return up;
+                q=up;continue;
+            }
+            const double below=compare(std::isfinite(down)?down-q:-end_gap);
+            if(below<0.||(below==0.&&odd)) {
+                if(!std::isfinite(down))return down;
+                q=down;continue;
+            }
+            return q;
+        }
+        return std::numeric_limits<double>::quiet_NaN();
+    };
+    result(0,0)=quotient(a,hh1,1.);
+    result(0,1)=result(1,0)=quotient(b,hh01,-1.);
+    result(1,1)=quotient(c,hh0,1.);
+    return result.allFinite()&&rls_two_dimensional_psd(result);
+}
+
+struct RlsScalarPosterior {
+    double parameter, variance;
+};
+
+// Keep the expensive exact accumulator out of the ordinary coupled and
+// independent update instruction paths. These attributes affect layout only.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+RlsScalarPosterior independent_rls_scaled(double theta, double p, double forgetting, double h,
+                                         double measurement) {
+    // Both positive denominator terms and signed numerator terms can each
+    // exceed the physical binary64 range. Accumulate the represented factors
+    // before division, preserving cancellation and nonzero subnormal results.
+    using Sum = detail::QuadraticCostAccumulator;
+    const auto one = Sum::split(1.0), prior = Sum::split(p), feature = Sum::split(h);
+    Sum mass, rhs;
+    mass.add(Sum::split(forgetting), one, 1.0, false);
+    mass.add(prior, feature, h, false);
+    if (theta != 0.0) rhs.add(Sum::split(forgetting), Sum::split(theta), 1.0, false);
+    if (measurement != 0.0) rhs.add(prior, feature, measurement, false);
+    const auto denominator_scaled = mass.finish_scaled(), numerator_scaled = rhs.finish_scaled();
+    int exponent = 0;
+    const double fraction = std::frexp(p, &exponent);
+    const double next_variance = std::scalbn(fraction / denominator_scaled.fraction,
+                                             exponent - denominator_scaled.exponent);
+    const double next_parameter = std::scalbn(numerator_scaled.fraction / denominator_scaled.fraction,
+                                              numerator_scaled.exponent - denominator_scaled.exponent);
+    return {next_parameter, next_variance};
+}
+
+RlsScalarPosterior independent_rls(double theta, double p, double forgetting, double h,
+                                  double measurement) {
+    // Work directly in information form, without first inflating P/forgetting.
+    // theta+ = (forgetting*theta + P*h*y)/(forgetting + P*h*h)
+    // P+ = P/(forgetting + P*h*h). The mean is not x + K*(y-h*x), which can
+    // erase a small informative measurement when the prior mean cancels.
+    constexpr double normal_min = std::numeric_limits<double>::min();
+    const double cross = p * h;
+    const double signal = cross * h;
+    const double denominator = forgetting + signal;
+    const double prior_weight = forgetting / denominator;
+    const double gain = cross / denominator;
+    const double posterior = p / denominator;
+    if (std::isfinite(denominator) && std::abs(cross) >= normal_min && signal >= normal_min &&
+        prior_weight >= normal_min && std::isfinite(gain) && std::abs(gain) >= normal_min &&
+        positive_finite(posterior)) {
+        const double a = prior_weight * theta, b = gain * measurement;
+        const double mean = std::fma(gain, measurement, a);
+        const double peak = std::max(std::abs(a), std::abs(b));
+        const double cutoff = 16.0 * std::numeric_limits<double>::epsilon() * peak;
+        if (std::isfinite(mean) && std::isfinite(peak) &&
+            (theta == 0.0 || std::abs(a) >= normal_min) &&
+            (measurement == 0.0 || std::abs(b) >= normal_min) &&
+            (peak == 0.0 || std::abs(mean) > cutoff))
+            return {mean, posterior};
+    }
+    return independent_rls_scaled(theta, p, forgetting, h, measurement);
+}
+
+// A settled exact-model sample need not allocate or replace an unchanged
+// parameter vector. Prove the original products and signed subtractions
+// exactly; use the signed accumulator when any operation is uncertain.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool exact_zero_coupled_innovation(const Vector& parameters,const Vector& feature,double observation) {
+    const auto normal_power_of_two=[](double x){
+        if constexpr(std::numeric_limits<double>::is_iec559&&sizeof(double)==sizeof(std::uint64_t)){
+            std::uint64_t bits=0;std::memcpy(&bits,&x,sizeof(bits));
+            return (bits&0x000fffffffffffffULL)==0&&(bits&0x7ff0000000000000ULL)!=0;
+        }else return false;
+    };
+    double sum=observation;
+    for(Eigen::Index j=0;j<parameters.size();++j){
+        const double a=feature(j),b=parameters(j);
+        if(a==0.0||b==0.0)continue;
+        const double product=a*b;
+        // A normal binary power-of-two factor scales without rounding in
+        // this range. Otherwise a product at least 2^-968 has even its
+        // lowest possible binary64 significand-product bit representable.
+        if(!std::isfinite(product)||std::abs(product)<0x1p-968||
+           (!normal_power_of_two(a)&&!normal_power_of_two(b)&&std::fma(a,b,-product)!=0.0))return false;
+        const double next=sum-product;
+        if(!std::isfinite(next))return false;
+        const double error=std::abs(sum)>=std::abs(product)
+            ? -product-(next-sum) : sum-(next+product);
+        if(error!=0.0)return false;
+        sum=next;
+    }
+    return sum==0.0;
+}
+
+// Preserve the existing represented coupled gain and covariance update.
+// In a cancellation/range-sensitive sample, reduce the original innovation
+// before rounding. If it is exactly representable, one fused scalar update
+// per coordinate suffices. Otherwise replay the full signed state expression
+// using at most three represented binary64 factors per term.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold,gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool replay_coupled_rls_parameters(const Vector& parameters,const Vector& feature,
+                                  double observation,const Vector& gain,Vector& result,bool& unchanged) {
+    if(!gain.allFinite())return false;
+    using Sum=detail::QuadraticCostAccumulator;
+    const auto one=Sum::split(1.0);
+    Sum residual;
+    if(observation!=0.0)residual.add(Sum::split(observation),one,1.0,false);
+    for(Eigen::Index j=0;j<parameters.size();++j)
+        if(feature(j)!=0.0&&parameters(j)!=0.0)
+            residual.add(Sum::split(feature(j)),Sum::split(parameters(j)),-1.0,false);
+    auto rounded=residual;
+    const double innovation=rounded.finish();
+    if(std::isfinite(innovation)){
+        auto difference=residual;
+        if(innovation!=0.0)difference.add(Sum::split(innovation),one,-1.0,false);
+        if(difference.finish_scaled().fraction==0.0){
+            if(innovation==0.0){unchanged=true;return true;}
+            result.resize(parameters.size());
+            for(Eigen::Index i=0;i<parameters.size();++i)
+                result(i)=std::fma(gain(i),innovation,parameters(i));
+            return result.allFinite();
+        }
+    }
+    result.resize(parameters.size());
+    for(Eigen::Index i=0;i<parameters.size();++i){
+        if(gain(i)==0.0){result(i)=parameters(i);continue;}
+        const auto g=Sum::split(gain(i));
+        Sum sum;
+        if(parameters(i)!=0.0)sum.add(Sum::split(parameters(i)),one,1.0,false);
+        if(observation!=0.0)sum.add(g,Sum::split(observation),1.0,false);
+        for(Eigen::Index j=0;j<parameters.size();++j)
+            if(feature(j)!=0.0&&parameters(j)!=0.0)
+                sum.add(g,Sum::split(feature(j)),-parameters(j),false);
+        result(i)=sum.finish();
+        if(!std::isfinite(result(i)))return false;
+    }
+    return true;
 }
 
 Vector evaluate_residual(const LeastSquaresProblem& problem, const Vector& x,
@@ -155,7 +646,8 @@ Vector evaluate_residual(const LeastSquaresProblem& problem, const Vector& x,
 }
 
 Matrix evaluate_jacobian(const LeastSquaresProblem& problem, const Vector& x,
-                         Eigen::Index residual_size, double step) {
+                         const Vector& residual, double step) {
+    const Eigen::Index residual_size = residual.size();
     if (problem.jacobian) {
         Matrix jacobian = problem.jacobian(x);
         if (jacobian.rows() != residual_size || jacobian.cols() != x.size()) {
@@ -168,15 +660,24 @@ Matrix evaluate_jacobian(const LeastSquaresProblem& problem, const Vector& x,
     Vector lo = x;
     for (Eigen::Index i = 0; i < x.size(); ++i) {
         const double delta = step * std::max(1.0, std::abs(x(i)));
-        hi(i) += delta;
-        lo(i) -= delta;
-        const double width = hi(i) - lo(i);
-        if (!positive_finite(width)) {
-            throw std::domain_error("Unrepresentable finite-difference perturbation");
+        const auto interval = [&] {
+            try {
+                return detail::central_difference_interval(x(i), delta);
+            } catch (const std::invalid_argument&) {
+                throw std::domain_error("Unrepresentable finite-difference perturbation");
+            }
+        }();
+        hi(i) = interval.upper;
+        lo(i) = interval.lower;
+        const Vector left = evaluate_residual(problem, lo, residual_size);
+        const Vector right = evaluate_residual(problem, hi, residual_size);
+        if (!left.allFinite() || !right.allFinite()) {
+            throw std::domain_error("Nonfinite residual at finite-difference probes");
         }
-        jacobian.col(i) = (evaluate_residual(problem, hi, residual_size) -
-                           evaluate_residual(problem, lo, residual_size)) /
-                          width;
+        // The accepted residual is already known at exactly x; use it to
+        // correct asymmetric rounded probes without another residual call.
+        detail::difference_column_at_center(jacobian.col(i), right, left, residual,
+                                            x(i), interval);
         hi(i) = lo(i) = x(i);
     }
     return jacobian;
@@ -342,16 +843,28 @@ LeastSquaresResult solve_least_squares(const Matrix& design, const Vector& obser
                                        double rank_tolerance) {
     validate_design(design, observations);
     validate_rank_tolerance(rank_tolerance);
+    const auto report_residual = [&](LeastSquaresResult result) {
+        if (design.size() == 1) {
+            // In the scalar unweighted case, use the actual returned
+            // coefficient. A rounded product followed by subtraction can
+            // hide the entire physical residual. The fit and rank are
+            // unchanged, and there is no multi-row accumulation here.
+            result.residual_norm = std::abs(std::fma(design(0,0), result.solution(0), -observations(0)));
+            if (!std::isfinite(result.residual_norm))
+                throw std::runtime_error("Least-squares residual is out of range");
+        }
+        return result;
+    };
     if (rank_tolerance >= 0.0) {
         const double magnitude = design.cwiseAbs().maxCoeff();
         if (magnitude > 0.0 && magnitude < 0x1p-900) {
             Matrix scaled_design = design;
             Vector scaled_observations = observations;
-            return normalized_least_squares(design, observations, Vector::Ones(design.rows()),
-                                            scaled_design, scaled_observations, rank_tolerance);
+            return report_residual(normalized_least_squares(design, observations, Vector::Ones(design.rows()),
+                                                            scaled_design, scaled_observations, rank_tolerance));
         }
     }
-    return least_squares(design, observations, rank_tolerance);
+    return report_residual(least_squares(design, observations, rank_tolerance));
 }
 
 LeastSquaresResult solve_weighted_least_squares(const Matrix& design, const Vector& observations,
@@ -365,14 +878,39 @@ LeastSquaresResult solve_weighted_least_squares(const Matrix& design, const Vect
     const Vector scale = weights.cwiseSqrt();
     Matrix weighted_design = scale.asDiagonal() * design;
     Vector weighted_observations = scale.cwiseProduct(observations);
-    if (weighted_design.allFinite() && weighted_observations.allFinite() &&
+    const double design_peak = weighted_design.cwiseAbs().maxCoeff<Eigen::PropagateNaN>();
+    const double observation_peak = weighted_observations.cwiseAbs().maxCoeff<Eigen::PropagateNaN>();
+    const bool materialized_finite = std::isfinite(design_peak) && std::isfinite(observation_peak);
+    auto result = materialized_finite &&
         (rank_tolerance < 0.0 ||
          !needs_weighted_range_recovery(design, observations, scale, weighted_design,
-                                        weighted_observations))) {
-        return least_squares(weighted_design, weighted_observations, rank_tolerance);
+                                        weighted_observations))
+        ? least_squares(weighted_design, weighted_observations, rank_tolerance)
+        : normalized_least_squares(design, observations, scale, weighted_design,
+                                   weighted_observations, rank_tolerance);
+    // Keep the fit and its rank threshold unchanged. Screen only the reported
+    // residual norm: the rounding allowance covers row scaling, the dot
+    // product, subtraction, and accumulation across all rows. Absolute
+    // underflow in a scaled design entry can be amplified by a large returned
+    // coefficient, even if the materialized weighted design looks small.
+    const double coefficient_mass = result.solution.lpNorm<1>();
+    const double count = static_cast<double>(design.cols()) + 1.0;
+    const double rows = std::sqrt(static_cast<double>(design.rows()));
+    // Each row has an absolute product sum bounded by max(|weighted X|)
+    // times the L1 norm of the coefficients, instead of n times the
+    // largest coefficient. The dot and row scaling have O(n) operations;
+    // the same bound covers weighted-data rounding and subtraction.
+    const double peak = observation_peak + design_peak * coefficient_mass;
+    const double floor = std::numeric_limits<double>::denorm_min() * (count + coefficient_mass);
+    const double allowance = 8.0 * rows *
+        (std::numeric_limits<double>::epsilon() * count * peak + floor);
+    if (!materialized_finite || !(allowance < 1e-8 * result.residual_norm)) {
+        result.residual_norm = physical_weighted_residual_norm(design, observations, scale,
+                                                                result.solution);
+        if (!std::isfinite(result.residual_norm))
+            throw std::runtime_error("Least-squares residual is out of range");
     }
-    return normalized_least_squares(design, observations, scale, weighted_design,
-                                    weighted_observations, rank_tolerance);
+    return result;
 }
 
 RecursiveLeastSquares::RecursiveLeastSquares(Vector parameters, Matrix covariance,
@@ -381,13 +919,12 @@ RecursiveLeastSquares::RecursiveLeastSquares(Vector parameters, Matrix covarianc
       forgetting_factor_(forgetting_factor) {
     const Eigen::Index n = parameters_.size();
     if (!n || !parameters_.allFinite() || covariance_.rows() != n || covariance_.cols() != n ||
-        !covariance_.allFinite() || !is_symmetric(covariance_) ||
+        !covariance_.allFinite() ||
         !positive_finite(forgetting_factor_) || forgetting_factor_ > 1) {
         throw std::invalid_argument(
             "Invalid initial recursive least-squares estimate or covariance");
     }
-    covariance_ = symmetrize(covariance_);
-    if (Eigen::LLT<Matrix>(covariance_).info() != Eigen::Success) {
+    if (!validate_rls_covariance(covariance_)) {
         throw std::invalid_argument(
             "Initial recursive least-squares covariance must be positive definite");
     }
@@ -397,6 +934,45 @@ NumericalStatus RecursiveLeastSquares::update(const Vector& regressor, double ob
     if (regressor.size() != parameters_.size() || !regressor.allFinite() ||
         !std::isfinite(observation)) {
         throw std::invalid_argument("Invalid recursive least-squares observation");
+    }
+    // A structural zero observation conveys no parameter information. It can
+    // only discount the existing information, even for a very large outcome.
+    Eigen::Index active = -1;
+    for (Eigen::Index i = 0; i < regressor.size(); ++i) {
+        if (regressor(i) != 0.0) {
+            if (active >= 0) { active = -2; break; }
+            active = i;
+        }
+    }
+    if (active == -1) {
+        if (forgetting_factor_ != 1.0) {
+            Matrix discounted = covariance_ / forgetting_factor_;
+            if(!discounted.allFinite()||(discounted.rows()==2&&!rls_two_dimensional_psd(discounted)))
+                return NumericalStatus::numerical_failure;
+            covariance_ = std::move(discounted);
+        }
+        return NumericalStatus::success;
+    }
+    // The rank-one update preserves exact independence when just one feature
+    // is nonzero and the covariance is exactly diagonal. Validate every
+    // discounted unobserved coordinate before committing any change.
+    if (active >= 0 && covariance_.isDiagonal(0.0) && covariance_(active, active) > 0.0) {
+        const auto update = independent_rls(parameters_(active), covariance_(active, active),
+                                            forgetting_factor_, regressor(active), observation);
+        if (!std::isfinite(update.parameter) || !positive_finite(update.variance))
+            return NumericalStatus::numerical_failure;
+        if (forgetting_factor_ != 1.0) {
+            for (Eigen::Index i = 0; i < parameters_.size(); ++i) {
+                if (i != active && !positive_finite(covariance_(i, i) / forgetting_factor_))
+                    return NumericalStatus::numerical_failure;
+            }
+            for (Eigen::Index i = 0; i < parameters_.size(); ++i) {
+                if (i != active) covariance_(i, i) /= forgetting_factor_;
+            }
+        }
+        parameters_(active) = update.parameter;
+        covariance_(active, active) = update.variance;
+        return NumericalStatus::success;
     }
     Matrix next_covariance = covariance_ / forgetting_factor_;
     Vector direction = next_covariance * regressor;
@@ -426,10 +1002,41 @@ NumericalStatus RecursiveLeastSquares::update(const Vector& regressor, double ob
         return NumericalStatus::numerical_failure;
     }
     const Vector gain = direction / innovation_variance;
-    Vector next_parameters = parameters_ + gain * (observation - feature->dot(parameters_));
-    if (!next_parameters.allFinite()) {
-        return NumericalStatus::numerical_failure;
+    const double innovation = observation - feature->dot(parameters_);
+    const bool unscaled=scaled_regressor.size()==0;
+    bool replay=false,unchanged=false;
+    Vector next_parameters;
+    // The existing ordinary dot/add stay unchanged. A zero innovation
+    // needs no parameter allocation if an error-free reduction proves it;
+    // otherwise enter the same guarded state replay.
+    if(unscaled&&innovation==0.0&&gain.allFinite()){
+        unchanged=exact_zero_coupled_innovation(parameters_,*feature,observation);
+        replay=!unchanged;
+    }else if(unscaled&&!std::isfinite(innovation)){
+        replay=true;
+    }else{
+        next_parameters=parameters_+gain*innovation;
+        if(unscaled){
+            // One pass over the already computed state/prior and original
+            // features: test cancellation/range at the final addition and
+            // bound cancellation inside the original innovation.
+            double forward=std::abs(observation);
+            for(Eigen::Index i=0;i<parameters_.size();++i){
+                const double prior=parameters_(i),next=next_parameters(i);
+                if(!std::isfinite(next)||(prior!=0.0&&gain(i)!=0.0&&
+                                         std::abs(next)<=0x1p-26*std::abs(prior))){
+                    replay=true;break;
+                }
+                forward+=std::abs((*feature)(i))*std::abs(prior);
+            }
+            const double guard=0x1p-26*(static_cast<double>(parameters_.size())+1.);
+            replay=replay||!std::isfinite(forward)||forward<std::numeric_limits<double>::min()||
+                std::abs(innovation)<=guard*forward;
+        }else if(!next_parameters.allFinite())return NumericalStatus::numerical_failure;
     }
+    if(replay&&!replay_coupled_rls_parameters(parameters_,*feature,observation,gain,
+                                             next_parameters,unchanged))
+        return NumericalStatus::numerical_failure;
 
     // Apply both sides of the Joseph update in the candidate covariance
     // buffer. Keep the observation-noise term when the prior cancels.
@@ -448,7 +1055,11 @@ NumericalStatus RecursiveLeastSquares::update(const Vector& regressor, double ob
          Eigen::LLT<Matrix>(next_covariance).info() != Eigen::Success)) {
         return NumericalStatus::numerical_failure;
     }
-    parameters_ = std::move(next_parameters);
+    if(next_covariance.rows()==2&&scaled_regressor.size()==0&&
+       !rls_two_dimensional_psd(next_covariance)&&
+       !replay_rls_two_dimensional(covariance_,regressor,forgetting_factor_,next_covariance))
+        return NumericalStatus::numerical_failure;
+    if(!unchanged)parameters_ = std::move(next_parameters);
     covariance_ = std::move(next_covariance);
     return NumericalStatus::success;
 }
@@ -478,7 +1089,7 @@ solve_nonlinear_least_squares(const LeastSquaresProblem& problem, const Vector& 
         // A rejected step changes damping, not the linearization point.
         if (!jacobian.size()) {
             try {
-                jacobian = evaluate_jacobian(problem, x, m, options.difference_step);
+                jacobian = evaluate_jacobian(problem, x, residual, options.difference_step);
             } catch (const std::domain_error&) {
                 return {x, NumericalStatus::numerical_failure, iteration, norm};
             }
@@ -531,7 +1142,16 @@ solve_nonlinear_least_squares(const LeastSquaresProblem& problem, const Vector& 
             damping *= 10;
             continue;
         }
-        Vector candidate = evaluate_residual(problem, trial, m);
+        Vector candidate;
+        try {
+            candidate = evaluate_residual(problem, trial, m);
+        } catch (const NonfiniteEvaluation&) {
+            // A differentiated residual may report a nonfinite trial by
+            // this typed exception instead of returning NaN. Treat both
+            // representations identically, without changing accepted-state
+            // Jacobian errors or unrelated callback exceptions.
+            candidate = Vector::Constant(m, std::numeric_limits<double>::quiet_NaN());
+        }
         const double candidate_norm = candidate.stableNorm();
         if (candidate.allFinite() &&
             detail::norm_decreased(residual, candidate, norm, candidate_norm)) {
@@ -562,15 +1182,24 @@ BoxQuadraticSolver::BoxQuadraticSolver(Matrix hessian, Vector lower, Vector uppe
         throw std::invalid_argument("Invalid box quadratic Hessian or bounds");
     }
     hessian_ = symmetrize(hessian_);
-    const Eigen::SelfAdjointEigenSolver<Matrix> spectrum(hessian_, Eigen::EigenvaluesOnly);
-    if (spectrum.info() != Eigen::Success || !spectrum.eigenvalues().allFinite()) {
-        throw std::runtime_error("Box quadratic spectral factorization failed");
+    double smallest, largest;
+    if (hessian_.isDiagonal(0.0)) {
+        // Exactly separable curvature has known eigenvalues. In particular,
+        // diagonal control weights do not need a dense spectral factorization.
+        smallest = hessian_.diagonal().minCoeff();
+        largest = hessian_.diagonal().maxCoeff();
+    } else {
+        const Eigen::SelfAdjointEigenSolver<Matrix> spectrum(hessian_, Eigen::EigenvaluesOnly);
+        if (spectrum.info() != Eigen::Success || !spectrum.eigenvalues().allFinite()) {
+            throw std::runtime_error("Box quadratic spectral factorization failed");
+        }
+        smallest = spectrum.eigenvalues().minCoeff();
+        largest = spectrum.eigenvalues().maxCoeff();
     }
-    if (!positive_finite(spectrum.eigenvalues().minCoeff())) {
+    if (!positive_finite(smallest)) {
         throw std::invalid_argument("The box quadratic Hessian must be positive definite");
     }
-    inverse_step_ =
-        0.5 * spectrum.eigenvalues().maxCoeff() + 0.5 * spectrum.eigenvalues().minCoeff();
+    inverse_step_ = 0.5 * largest + 0.5 * smallest;
     if (!positive_finite(1 / inverse_step_)) {
         throw std::runtime_error("Box quadratic step size is unrepresentable");
     }
@@ -609,6 +1238,17 @@ BoxQuadraticResult BoxQuadraticSolver::solve(const Vector& linear_term, const Ve
                                     ? NumericalStatus::success
                                     : NumericalStatus::max_iterations;
             return {x, status, iteration, objective, norm};
+        }
+        if (iteration == 0 && hessian_.isDiagonal(0.0)) {
+            // Independently minimize each coordinate in its interval. The
+            // usual loop still checks the original gradient mapping and
+            // objective at the resulting point; a finite candidate alone
+            // is not a convergence certificate.
+            const Vector separable = (-linear_term.cwiseQuotient(hessian_.diagonal()))
+                                         .cwiseMax(lower_).cwiseMin(upper_);
+            if (separable.allFinite()) {
+                next = separable;
+            }
         }
         x.swap(next);
     }

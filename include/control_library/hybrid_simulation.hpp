@@ -41,7 +41,7 @@ struct TimedHybridSystem {
 /// Policy for a trajectory starting on a guard surface.
 enum class HybridInitialGuardPolicy {
     ignore, ///< Start by following the initial mode dynamics.
-    fire    ///< Apply the first eligible guard within the initial value tolerance.
+    fire    ///< Apply the first guard within the initial value tolerance, irrespective of direction.
 };
 
 /// ODE integration and initial guard settings for hybrid simulation.
@@ -107,7 +107,10 @@ struct HybridSimulationResult {
  *  @param final_time Destination time in seconds.
  *  @param options Integration and reset settings.
  *  @return Accepted trajectory prefix and status, including a failure when the reset budget is exhausted.
- *  @note Guard directions are defined in physical time. Reset callbacks encode
+ *  @note Immediately after a reset, a directed zero guard needs a strictly signed
+ *        local flow probe. A flat probe is not a directed crossing. An any-direction
+ *        zero guard can still fire immediately. Guard directions are defined in
+ *        physical time. Reset callbacks encode
  *        the transition to apply when encountered. Reversing the time interval
  *        does not compute inverse resets or reverse the mode graph.
  */

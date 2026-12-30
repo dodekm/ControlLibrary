@@ -2,6 +2,7 @@
 
 #include "linear_mpc_detail.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -19,6 +20,28 @@ bool finite_bound(double x) {
     return std::isfinite(x);
 }
 
+template <typename Derived>
+bool within_physical_bounds(const Eigen::MatrixBase<Derived>& trajectory,
+                            const Vector& lower, const Vector& upper, double tolerance) {
+    for (Eigen::Index row = 0; row < lower.size(); ++row) {
+        const double lo = lower(row), hi = upper(row);
+        if (!finite_bound(lo) && !finite_bound(hi)) {
+            continue;
+        }
+        for (Eigen::Index k = 0; k < trajectory.cols(); ++k) {
+            const double value = trajectory(row, k);
+            const auto allows = [&](double distance, double bound) {
+                return distance <= tolerance * std::max({1.0, std::abs(value), std::abs(bound)});
+            };
+            if ((finite_bound(lo) && value < lo && !allows(lo - value, lo)) ||
+                (finite_bound(hi) && value > hi && !allows(value - hi, hi))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 ExplicitLinearMpc::ExplicitLinearMpc(DiscreteStateSpace model, Matrix state_weight,
@@ -30,7 +53,10 @@ ExplicitLinearMpc::ExplicitLinearMpc(DiscreteStateSpace model, Matrix state_weig
       input_weight_(std::move(input_weight)), terminal_weight_(std::move(terminal_weight)),
       horizon_(horizon),
       prepared_(prepare(model_, state_weight_, input_weight_, terminal_weight_, horizon_,
-                        input_lower, input_upper, state_lower, state_upper, options)) {
+                        input_lower, input_upper, state_lower, state_upper, options)),
+      input_lower_(std::move(input_lower)), input_upper_(std::move(input_upper)),
+      state_lower_(std::move(state_lower)), state_upper_(std::move(state_upper)),
+      feasibility_tolerance_(options.feasibility_tolerance) {
     state_weight_ = detail::symmetric_mpc_weight(state_weight_);
     input_weight_ = detail::symmetric_mpc_weight(input_weight_);
     terminal_weight_ = detail::symmetric_mpc_weight(terminal_weight_);
@@ -119,21 +145,34 @@ ExplicitLinearMpcResult ExplicitLinearMpc::plan(const Vector& state) const {
     const Eigen::Index n = model_.A.rows(), m = model_.B.cols();
     if (state.size() != n || !state.allFinite())
         throw std::invalid_argument("Invalid state for explicit MPC plan");
-    const auto fit = prepared_.qp.evaluate(state);
     ExplicitLinearMpcResult result;
+    // A condensed KKT check alone is not a physical feasibility certificate:
+    // input-map scaling or a different floating-point rollout can hide a
+    // violation of a small actual state limit. Reject that candidate and
+    // allow the region search to try the other already-prepared laws.
+    const auto verify = [&](const Vector& primal) {
+        result.inputs = Eigen::Map<const Matrix>(primal.data(), m, horizon_);
+        result.states.resize(n, horizon_ + 1);
+        result.states.col(0) = state;
+        result.objective = detail::rollout_linear_cost(model_, state_weight_, input_weight_,
+                                                       terminal_weight_, cost_roundoff_, result.inputs,
+                                                       result.states);
+        if (!result.states.allFinite() || !result.inputs.allFinite() ||
+            !std::isfinite(result.objective)) {
+            return NumericalStatus::numerical_failure;
+        }
+        if (!within_physical_bounds(result.inputs, input_lower_, input_upper_,
+                                    feasibility_tolerance_) ||
+            !within_physical_bounds(result.states.rightCols(horizon_), state_lower_, state_upper_,
+                                    feasibility_tolerance_)) {
+            return NumericalStatus::tolerance_not_met;
+        }
+        return NumericalStatus::success;
+    };
+    const auto fit = prepared_.qp.evaluate_with_verifier(state, verify);
     result.status = fit.status;
     result.region_index = fit.region_index;
-    if (fit.status != NumericalStatus::success)
-        return result;
-    result.inputs = Eigen::Map<const Matrix>(fit.primal.data(), m, horizon_);
-    result.states.resize(n, horizon_ + 1);
-    result.states.col(0) = state;
-    result.objective = detail::rollout_linear_cost(model_, state_weight_, input_weight_,
-                                                   terminal_weight_, cost_roundoff_, result.inputs,
-                                                   result.states);
-    if (!result.states.allFinite() || !result.inputs.allFinite() ||
-        !std::isfinite(result.objective)) {
-        result.status = NumericalStatus::numerical_failure;
+    if (fit.status != NumericalStatus::success) {
         result.inputs.resize(0, 0);
         result.states.resize(0, 0);
         result.region_index.reset();

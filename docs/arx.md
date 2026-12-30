@@ -29,6 +29,17 @@ intercept is added. Use deviation variables around a fixed operating point,
 and apply training offsets and scales unchanged to the validation record.
 Never concatenate disjoint runs into one record: lags would cross the join.
 
+An observation whose complete regressor row is exactly zero contributes the
+constant squared response to the least-squares objective, irrespective of
+regularization. Both the tall QR and direct (including short/wide) SVD paths
+exclude that response from the coefficient projection before rounded basis
+multiplication. The row still appears in the original-unit residual; the
+regressor, singular values, rank and rank-deficiency status are unchanged.
+No near-zero regressor or nonzero coefficient direction is discarded. A
+measured response still contributes to subsequent lagged-output regressors
+where applicable; only its own constant objective term is excluded from the
+right-hand-side projection.
+
 ## Fit on one run and validate on a different run
 
 ```cpp
@@ -59,7 +70,15 @@ DiscreteStateSpace identify(const Matrix& train_u, const Vector& train_y,
 
 `predict_arx_one_step` uses each new measured output in subsequent forecasts.
 `simulate_arx` accepts **exactly** the initial `H` outputs; all later feedback is
-recursive. The two errors can therefore differ considerably. A strong one-step
+recursive. Both predictors keep the lag chronology above. Ordinary samples use the
+ordered binary64 reduction; if the sum is small relative to its products, a
+nonzero product is subnormal or rounds to zero, or intermediate/final range is at
+risk, an exact-product signed reduction is used and rounded once. This can
+retain a finite tail such as `2^53 + 1 - 2^53 = 1` or a finite sum of individually
+overflowing products. It is not a guarantee of correctly rounded ordinary
+samples, and a truly out-of-range sample still raises `std::runtime_error`.
+Recursive feedback uses the resulting binary64 predictions.
+The two errors can therefore differ considerably. A strong one-step
 score does not establish a stable simulation. Compare models on the same
 time interval, excluding a common warm-up when orders differ. Select delays,
 orders and ridge on validation data, then report results on untouched runs.
@@ -75,8 +94,19 @@ diagnose remaining dynamics.
   validation, without materializing another regression matrix.
 * The objective is `||y[H:] - X c||^2 + ridge ||c||^2`, **not** divided by
   `m`. Ridge is nonnegative, unit-sensitive and penalizes every coefficient.
-  The reported residual is measured output minus one-step prediction in
-  output units, without regularization rows.
+  The reported residual is measured output minus the same guarded one-step
+  prediction in output units, without regularization rows. This safeguards
+  the diagnostic, not arbitrarily ill-conditioned identification. If an
+  otherwise completed decomposition and nonzero column magnitudes both indicate
+  a relative spread below `2^-511`, a tall or square design with at most one
+  nonzero entry per row can recover its independent weak singular directions
+  from scaled raw column square sums. Each retained coefficient uses its
+  original scalar objective, including ridge in physical units; neighboring
+  binary64 midpoint comparisons certify each norm and coefficient using exact
+  represented products. The existing
+  represented cutoff still determines raw rank. Overlapping columns and the
+  underdetermined path retain the ordinary SVD/QR algorithm; this is not a
+  general extreme-conditioning guarantee.
 * `rank` counts raw singular values strictly above
   `relative_rank_tolerance * sigma_max`. The tolerance is in `[0,1)`.
   At zero ridge, unresolved directions are discarded. A deficient design
@@ -91,7 +121,11 @@ diagnose remaining dynamics.
 * `arx_state_space` produces a zero-initial-state equivalent discrete model for
   [analysis](architecture.md), not the internal state of a running experiment.
   It uses a transposed companion with `max(1,H)` states and keeps any direct
-  term in `D`. The static case uses one dummy state. The realization is not
+  term in `D`. Each entry of `B` combines the lag coefficient and the direct
+  product using fused multiply-add, so intermediate overflow or rounding need
+  not lose a representable entry. This does not guarantee that all internal
+  states or later matrix-vector operations are representable. The static case
+  uses one dummy state. The realization is not
   guaranteed minimal; the default limit of 256 states bounds the state order,
   not total memory. These dense, dynamically allocated routines are not a
   fixed-memory real-time estimator.
@@ -112,9 +146,11 @@ Finite-sample ARX guarantees require additional assumptions about data
 collection and dynamics; see [Lale et al.](https://arxiv.org/abs/2108.11959).
 This implementation does not compute those bounds.
 
-[The deterministic tests](../tests/test_arx.cpp) generate training chirps
+The deterministic tests (`tests/test_arx.cpp` in the source distribution) generate training chirps
 and a separate pulse experiment by convolving the input with an analytic
 two-pole response. They check parameter signs, one-step and recursive
 predictions, the state-space output from rest, a corrupted observation,
-collinear input channels and closed-form ridge cases. These are synthetic
+collinear input channels, closed-form ridge cases, and cancellation, overflow
+and subnormal product identities in both forecast modes and the realization.
+These are synthetic
 numerical checks, not real-plant validation.

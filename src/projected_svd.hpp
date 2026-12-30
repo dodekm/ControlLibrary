@@ -29,7 +29,15 @@ decompose_tall_design(const Matrix& design, const Eigen::Ref<const Vector>& obse
     // The full thin left singular-vector matrix is never formed.
     const Eigen::ColPivHouseholderQR<Matrix> qr(design / scale);
     const Matrix upper = qr.matrixR().topRows(columns).triangularView<Eigen::Upper>();
-    const Vector transformed = qr.householderQ().adjoint() * observations;
+    // An exactly zero design row contributes a constant to the objective.
+    // Including its observation in a reflector can cancel informative rows.
+    // Keep the original observations outside this projection for diagnostics.
+    Vector transformed = observations;
+    for (Eigen::Index i = 0; i < design.rows(); ++i) {
+        if (design(i, 0) == 0.0 && (design.row(i).array() == 0.0).all())
+            transformed(i) = 0.0;
+    }
+    transformed.applyOnTheLeft(qr.householderQ().adjoint());
     if (!transformed.allFinite() || !upper.allFinite())
         return std::nullopt;
     const Eigen::JacobiSVD<Matrix> svd(upper, Eigen::ComputeThinU | Eigen::ComputeThinV);

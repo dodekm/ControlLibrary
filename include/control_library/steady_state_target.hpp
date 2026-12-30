@@ -72,9 +72,12 @@ struct SteadyStateTargetResult {
     NumericalStatus status{NumericalStatus::numerical_failure};
     /// @brief Number of QP iterations.
     std::size_t iterations{0};
-    /// @brief Infinity norm of Ax + Bu + state_offset - x.
+    /// @brief Infinity norm of the physical equilibrium defect, evaluated in the equivalent
+    /// balance form (I-A)x - Bu - state_offset, using the original represented
+    /// terms rather than a rounded I-A matrix; uncertain products use exact sums.
     double equilibrium_residual{std::numeric_limits<double>::infinity()};
-    /// @brief Infinity norm of the output deviation from the requested reference.
+    /// @brief Infinity norm of the output deviation from the requested reference,
+    /// accumulated before physical output rounding.
     double output_error{std::numeric_limits<double>::infinity()};
     /// @brief Check acceptance of the equilibrium solve.
     /// @return True if a verified target is available.
@@ -92,7 +95,8 @@ struct SteadyStateTargetResult {
 class PreparedSteadyStateTarget {
   public:
     /// @brief Build and factor the QP for a fixed plant and weights.
-    /// @param model Discrete-time linear plant.
+    /// @param model Discrete-time linear plant. An autonomous model (zero input columns in B
+    /// and D) is supported; all input-specific vectors must be empty.
     /// @param output_weights Nonnegative diagonal entries of the output penalty.
     /// @param bounds Bounds on equilibrium state, input and output.
     /// @param input_weights Nonnegative diagonal entries of the input penalty. Empty selects no

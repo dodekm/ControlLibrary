@@ -22,6 +22,22 @@ Build `benchmark_sampled_simulation` in Release to profile a 512-sample held-inp
 
 The [quadratic optimization benchmark](optimization.md#measure-repeated-solves) covers repeated solves with cached Hessian data. Record compiler, build configuration, Eigen version, and machine when comparing timings.
 
+## Linear Gaussian noise covariance estimation
+
+Build `benchmark_linear_gaussian_noise_em` in Release. The optional executable
+profiles three accepted covariance updates and four actual E steps on nine
+synthetic fixtures: scalar trajectories from 32 to 1,024 nodes and coupled
+models from 4 to 32 states, with whole-node missingness and fixed full Q or R
+or simultaneous diagonal estimates. Before timing each fixture, an independent
+dense joint observed Gaussian checks initial/final likelihood; direct
+conditioning of the independent latent process/measurement noises also checks
+posterior residual moments on six fixtures. It verifies actual work, unchanged
+fixed blocks and numerically nondecreasing observed likelihood. Nine calibrated
+batches report complete EM elapsed times, with the independent reference
+excluded from those batches. Tracked workspace entries are not process RSS.
+The benchmark is synthetic and method/fixture-specific, not evidence of
+statistical identifiability or a general speedup. See the [method guide](linear-gaussian-noise-em.md).
+
 ## Constrained optimization, regression, and explicit MPC
 
 Build `benchmark_cross_domain_methods` in Release. The executable checks three fixed problems against analytical solutions and prints the solutions and numerical diagnostics. The same problem data were evaluated in MATLAB R2025b Update 2. A separate C++ case compares online and explicit linear MPC at the same horizon, weights, bounds, and sampled states. The benchmark reports explicit preparation time, largest input difference, and elapsed time for 10,000 complete plans per method.

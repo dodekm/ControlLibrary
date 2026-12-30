@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -517,6 +518,385 @@ void long_horizon_terminal_and_move_constraints() {
         check(std::abs(plan.states(0,k+1)-plan.states(0,k)-plan.controls(0,k)) < 2e-6,
               "Long structured shooting maintains every dynamics defect");
 }
+void representable_affine_time_grid() {
+    constexpr double big = 0x1.8p1023, ulp = 0x1p-52;
+    constexpr double fractional_step = 0x1.ccccccccccccdp-53;
+    const double maximum = std::numeric_limits<double>::max();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    struct GridCase {
+        double initial, step;
+        Eigen::Index horizon;
+        std::vector<double> expected;
+        bool rollout{false};
+    };
+    std::vector<double> decimal_grid;
+    for (int k = 0; k <= 4; ++k)
+        decimal_grid.push_back(-0.3 + k * 0.1);
+    const std::vector<GridCase> cases{
+        {-big, big, 2, {-big, 0.0, big}, true},
+        {-maximum, maximum, 2, {-maximum, 0.0, maximum}},
+        {1.0, fractional_step, 5,
+         {1.0, 1.0 + ulp, 1.0 + 2.0 * ulp, 1.0 + 3.0 * ulp,
+          1.0 + 4.0 * ulp, 1.0 + 5.0 * ulp}},
+        {1.0, fractional_step, 4,
+         {1.0, 1.0 + ulp, 1.0 + 2.0 * ulp, 1.0 + 3.0 * ulp, 1.0 + 4.0 * ulp}},
+        {1.0, fractional_step, 6, {}},
+        {-big, big, 3, {}},
+        {1.0, ulp / 4.0, 1, {}},
+        {nan, 0.1, 4, {}},
+        {-0.3, 0.1, 4, decimal_grid},
+        {-0.25, 0.125, 2, {-0.25, -0.125, 0.0}, true}};
+    enum class Evaluation { numerical, analytical, joint };
+    for (auto method : {Evaluation::numerical, Evaluation::analytical, Evaluation::joint}) {
+        for (const auto& fixture : cases) {
+            std::vector<double> transitions, jacobians, stages, terminals, paths,
+                terminal_constraints, joint_intervals;
+            const auto time_index = [&](double t) {
+                const auto it = std::find(fixture.expected.begin(), fixture.expected.end(), t);
+                check(it != fixture.expected.end(), "Shooting callback received an unexpected clock");
+                return static_cast<double>(it - fixture.expected.begin());
+            };
+            const auto jacobian = [] {
+                return ModelJacobian{Matrix::Ones(1, 1), Matrix::Ones(1, 1), Matrix(1, 0)};
+            };
+            const auto cost = [&](double t, const Vector& x, const Vector& u) {
+                const Vector dx = x - scalar(time_index(t));
+                const Vector du = u - Vector::Ones(1);
+                return StageObjectiveEvaluation{0.5 * (dx.squaredNorm() + du.squaredNorm()), dx, du};
+            };
+            MultipleShootingProblem problem;
+            problem.initial_time = fixture.initial;
+            problem.initial_state = Vector::Zero(1);
+            problem.horizon = fixture.horizon;
+            problem.system = {1, 1, 0, 0, fixture.step, {}, {}};
+            problem.system.transition.value = [&](double t, const Vector& x, const Vector& u,
+                                                    const Vector&) -> Vector {
+                transitions.push_back(t);
+                (void)time_index(t);
+                return x + u;
+            };
+            if (method == Evaluation::analytical) {
+                problem.system.transition.jacobian =
+                    [&](double t, const Vector&, const Vector&, const Vector&) {
+                        jacobians.push_back(t);
+                        (void)time_index(t);
+                        return jacobian();
+                    };
+            }
+            if (method == Evaluation::joint) {
+                problem.interval_evaluation =
+                    [&](double t, const Vector& x, const Vector& u, const Vector&) {
+                        joint_intervals.push_back(t);
+                        return ShootingIntervalEvaluation{ModelEvaluation{(x + u).eval(), jacobian()},
+                                                          cost(t, x, u)};
+                    };
+            } else {
+                problem.stage_cost = [&](double t, const Vector& x, const Vector& u) {
+                    stages.push_back(t);
+                    return cost(t, x, u);
+                };
+            }
+            problem.terminal_cost = [&](double t, const Vector& x) {
+                terminals.push_back(t);
+                const Vector dx = x - scalar(time_index(t));
+                return ObjectiveEvaluation{0.5 * dx.squaredNorm(), dx};
+            };
+            problem.path_constraint.evaluate = [&](double t, const Vector& x, const Vector&) {
+                paths.push_back(t);
+                return ValueJacobian{x - scalar(time_index(t)), (Matrix(1, 2) << 1.0, 0.0).finished()};
+            };
+            problem.path_constraint.upper = Vector::Ones(1);
+            problem.terminal_constraint.evaluate = [&](double t, const Vector& x) {
+                terminal_constraints.push_back(t);
+                return ValueJacobian{x - scalar(time_index(t)), Matrix::Ones(1, 1)};
+            };
+            problem.terminal_constraint.upper = Vector::Ones(1);
+
+            MultipleShootingGuess guess;
+            guess.controls = Matrix::Ones(1, fixture.horizon);
+            Matrix expected_states(1, fixture.horizon + 1);
+            for (Eigen::Index k = 0; k <= fixture.horizon; ++k)
+                expected_states(0, k) = static_cast<double>(k);
+            if (!fixture.rollout)
+                guess.states = expected_states;
+            NonlinearProgramOptions opts;
+            opts.maximum_iterations = 1;
+            if (fixture.expected.empty()) {
+                bool rejected = false;
+                try {
+                    (void)solve_multiple_shooting(problem, guess, opts);
+                } catch (const std::invalid_argument&) {
+                    rejected = true;
+                }
+                check(rejected && transitions.empty() && jacobians.empty() && stages.empty() &&
+                          terminals.empty() && paths.empty() && terminal_constraints.empty() &&
+                          joint_intervals.empty(),
+                      "Invalid shooting clock is rejected before any callback");
+                continue;
+            }
+
+            // Cold rollout evaluates the transition once per interval before
+            // the NLP. Constraint shape discovery evaluates the first path
+            // and final terminal constraint once, followed by one NLP pass.
+            std::vector<double> expected_transitions, expected_jacobians, expected_stages,
+                expected_intervals, expected_paths{fixture.expected.front()};
+            if (fixture.rollout)
+                expected_transitions.assign(fixture.expected.begin(), fixture.expected.end() - 1);
+            for (Eigen::Index k = 0; k < fixture.horizon; ++k) {
+                const double t = fixture.expected[k];
+                if (method == Evaluation::joint) {
+                    expected_intervals.push_back(t);
+                } else {
+                    expected_stages.push_back(t);
+                    // First numerical node: nominal and two input probes;
+                    // later nodes add two state probes at the same clock.
+                    for (int j = 0; j < (method == Evaluation::numerical ? (k ? 5 : 3) : 1); ++j)
+                        expected_transitions.push_back(t);
+                    if (method == Evaluation::analytical)
+                        expected_jacobians.push_back(t);
+                }
+                expected_paths.push_back(t);
+            }
+            const auto result = solve_multiple_shooting(problem, guess, opts);
+            check(result.complete() && result.states == expected_states &&
+                      result.controls == guess.controls &&
+                      result.optimization.objective == 0.0 &&
+                      result.optimization.feasibility_residual == 0.0 &&
+                      result.optimization.stationarity_residual == 0.0 &&
+                      result.optimization.iterations == 0 &&
+                      result.optimization.function_evaluations == 1,
+                  "Representable shooting grid retains exact feasible zero-cost optimum");
+            check(transitions == expected_transitions && jacobians == expected_jacobians &&
+                      stages == expected_stages && joint_intervals == expected_intervals &&
+                      paths == expected_paths &&
+                      terminals == std::vector<double>{fixture.expected.back()} &&
+                      terminal_constraints == std::vector<double>(2, fixture.expected.back()),
+                  "Shooting rollout, costs, derivatives and constraints use the same validated clock");
+        }
+    }
+}
+
+void prescribed_numeric_shooting_parameters() {
+    // A prescribed p=0 makes the derivative of sqrt(p) singular, but it
+    // is not a decision coordinate. The abstract scalar defects x+u and
+    // their x/u derivatives have a feasible, exact zero-cost optimum.
+    for (Eigen::Index q : {0,1,16}) {
+        for (bool cold : {false,true}) {
+            MultipleShootingProblem problem;
+            problem.initial_time=2.;problem.initial_state=scalar(1.);problem.horizon=3;
+            problem.parameters=Vector::Zero(q);
+            problem.system={1,1,q,0,1.,{}, {}};
+            struct Call {double time; Vector state,input,parameters;};
+            std::vector<Call> calls;
+            problem.system.transition.value=[&](double t,const Vector& x,const Vector& u,const Vector& p) {
+                calls.push_back({t,x,u,p});
+                return scalar(x(0)+u(0)+(p.size()?std::sqrt(p(0)):0.));
+            };
+            problem.stage_cost=[](double,const Vector&,const Vector& u) {
+                const double error=u(0)-.25;
+                return StageObjectiveEvaluation{.5*error*error,scalar(0.),scalar(error)};
+            };
+            problem.terminal_cost=[](double,const Vector& x) {
+                const double error=x(0)-1.75;
+                return ObjectiveEvaluation{.5*error*error,scalar(error)};
+            };
+            MultipleShootingGuess guess;
+            guess.controls=Matrix::Constant(1,3,.25);
+            const Matrix desired=(Matrix(1,4)<<1.,1.25,1.5,1.75).finished();
+            if(!cold)guess.states=desired;
+            NonlinearProgramOptions opts;opts.maximum_iterations=1;
+            const auto result=solve_multiple_shooting(problem,guess,opts);
+            check(result.complete() && result.controls==guess.controls && result.states==desired &&
+                      result.optimization.objective==0. && result.optimization.iterations==0 &&
+                      result.optimization.function_evaluations==1 &&
+                      result.optimization.feasibility_residual==0. && result.optimization.stationarity_residual==0.,
+                  "A singular derivative in a held parameter does not block the feasible scalar optimum");
+            const int offset=cold?3:0;
+            check(calls.size()==static_cast<std::size_t>(13+offset),
+                  "Nominal plus input probes initially, full state/input probes later, independent of q");
+            for(const auto& call:calls)
+                check(call.parameters==problem.parameters,"Numerical defect probes never change prescribed model parameters");
+            if(cold)for(int k=0;k<3;++k)
+                check(calls[k].time==2.+k && calls[k].state(0)==desired(0,k) && calls[k].input==scalar(.25),
+                      "The optional cold rollout retains its original nominal callback order");
+            for(int k=0;k<3;++k) {
+                const int start=k?offset+3+5*(k-1):offset;
+                const int input_index=start+(k?3:1);
+                check(calls[start].state(0)==desired(0,k) && calls[start].input==scalar(.25) &&
+                          calls[input_index].input(0)<.25 && calls[input_index+1].input(0)>.25 &&
+                          calls[input_index].state(0)==desired(0,k) && calls[input_index+1].state(0)==desired(0,k),
+                      "Requested input probes retain their exact state point and sequence");
+                if(k)check(calls[start+1].state(0)<desired(0,k) && calls[start+2].state(0)>desired(0,k),
+                           "Later requested state probes keep their original sequence");
+                for(int j=0;j<(k?5:3);++j)check(calls[start+j].time==2.+k,"Exact defect callback time unchanged");
+            }
+        }
+    }
+    // Exercise the stage-local sparse Jacobian emitter as well: h=16,
+    // n=3, m=1 meets its dimension threshold, with an exact feasible
+    // zero-cost plan that has the same held-parameter mathematical defects.
+    {
+        constexpr Eigen::Index n=3,h=16,q=3;
+        MultipleShootingProblem sparse;
+        sparse.horizon=h;sparse.initial_state=Vector::Ones(n);sparse.parameters=Vector::Zero(q);
+        sparse.system={n,1,q,0,1.,{}, {}};
+        int calls=0;bool held=true;
+        sparse.system.transition.value=[&](double,const Vector& x,const Vector& u,const Vector& p)->Vector {
+            ++calls;held=held&&p==sparse.parameters;
+            return (x.array()+u(0)+std::sqrt(p(0))).matrix();
+        };
+        sparse.stage_cost=[](double,const Vector&,const Vector& u) {
+            const double error=u(0)-.25;return StageObjectiveEvaluation{.5*error*error,Vector::Zero(n),scalar(error)};
+        };
+        sparse.terminal_cost=[](double,const Vector& x) {
+            const Vector r=x-Vector::Constant(n,5.);return ObjectiveEvaluation{.5*r.squaredNorm(),r};
+        };
+        MultipleShootingGuess guess;guess.controls=Matrix::Constant(1,h,.25);guess.states.resize(n,h+1);
+        for(Eigen::Index k=0;k<=h;++k)guess.states.col(k).setConstant(1.+.25*k);
+        NonlinearProgramOptions opts;opts.maximum_iterations=1;
+        const auto result=solve_multiple_shooting(sparse,guess,opts);
+        check(result.complete() && result.controls==guess.controls && result.states==guess.states &&
+                  result.optimization.function_evaluations==1 && result.optimization.objective==0. &&
+                  held && calls==h*(1+2*(n+1))-2*n,
+              "Stage-local sparse defects also hold the model parameters fixed");
+    }
+
+    // A genuinely nonoptimal starting trajectory exercises the SQP, not
+    // only a zero-gradient certificate. The independent minimizer of
+    // .5(u0²+u1²)+.5(1+u0+u1-3)² is u0=u1=2/3.
+    MultipleShootingProblem problem;
+    problem.initial_state=scalar(1.);problem.horizon=2;problem.parameters=scalar(0.);
+    problem.system={1,1,1,0,1.,{}, {}};
+    bool held=true;
+    problem.system.transition.value=[&](double,const Vector& x,const Vector& u,const Vector& p) {
+        held=held&&p==problem.parameters;return scalar(x(0)+u(0)+std::sqrt(p(0)));
+    };
+    problem.stage_cost=[](double,const Vector&,const Vector& u){return StageObjectiveEvaluation{.5*u.squaredNorm(),scalar(0.),u};};
+    problem.terminal_cost=[](double,const Vector& x){const Vector r=x-scalar(3.);return ObjectiveEvaluation{.5*r.squaredNorm(),r};};
+    NonlinearProgramOptions opts;opts.feasibility_tolerance=1e-8;opts.optimality_tolerance=1e-7;
+    const auto optimum=solve_multiple_shooting(problem,{},opts);
+    check(optimum.complete() && held && optimum.optimization.iterations>0 &&
+              (optimum.controls.array()-2./3.).abs().maxCoeff()<1e-6 &&
+              std::abs(optimum.states(0,2)-7./3.)<1e-6 &&
+              std::abs(optimum.optimization.objective-2./3.)<1e-10,
+          "Held parameter numerical defects retain the independent constrained quadratic optimum");
+
+    // Public full derivatives and existing supplied transition derivative
+    // contracts remain strict even though the parameter is not optimized.
+    bool rejected=false;
+    try {(void)evaluate_model_jacobian(problem.system.transition,{0.,scalar(1.),scalar(0.),scalar(0.)});}
+    catch(const NonfiniteEvaluation&){rejected=true;}
+    check(rejected,"Public full Jacobians still evaluate and validate parameter partials");
+    for(bool joint:{false,true}) {
+        const auto invalid=[](double,const Vector&,const Vector&,const Vector&){
+            return ModelJacobian{Matrix::Ones(1,1),Matrix::Ones(1,1),
+                                 Matrix::Constant(1,1,std::numeric_limits<double>::infinity())};
+        };
+        if(joint)problem.system.transition.joint=[&](double t,const Vector& x,const Vector& u,const Vector& p){
+            return ModelEvaluation{problem.system.transition.value(t,x,u,p),invalid(t,x,u,p)};
+        };
+        else problem.system.transition.jacobian=invalid;
+        const auto failure=solve_multiple_shooting(problem,{},opts);
+        check(failure.optimization.status==NumericalStatus::numerical_failure,
+              "Supplied analytic or joint parameter derivative validation remains unchanged");
+        problem.system.transition.jacobian={};problem.system.transition.joint={};
+    }
+}
+
+// Separate finite differences must differentiate only actual decision
+// coordinates at the independently prescribed first node. The transition
+// can be continuous in the state there without having a two-sided derivative.
+void prescribed_initial_shooting_state() {
+    for (Eigen::Index q : {0,1,16}) {
+        for (bool cold : {false,true}) {
+            MultipleShootingProblem problem;
+            problem.initial_state=scalar(0.);problem.initial_time=2.;problem.horizon=2;
+            problem.parameters=Vector::Zero(q);problem.system={1,1,q,0,1.,{}, {}};
+            struct Call {double t;Vector x,u,p;};
+            std::vector<Call> calls;
+            problem.system.transition.value=[&](double t,const Vector& x,const Vector& u,const Vector& p) {
+                calls.push_back({t,x,u,p});
+                return scalar(std::sqrt(x(0))+u(0)+(q?std::sqrt(p(0)):0.));
+            };
+            problem.stage_cost=[](double,const Vector&,const Vector& u) {
+                const double r=u(0)-1.;return StageObjectiveEvaluation{.5*r*r,scalar(0.),scalar(r)};
+            };
+            problem.terminal_cost=[](double,const Vector& x) {
+                const double r=x(0)-2.;return ObjectiveEvaluation{.5*r*r,scalar(r)};
+            };
+            MultipleShootingGuess guess;
+            guess.controls=Matrix::Ones(1,2);
+            const Matrix desired=(Matrix(1,3)<<0.,1.,2.).finished();
+            if(!cold)guess.states=desired;
+            NonlinearProgramOptions opts;opts.maximum_iterations=1;
+            const auto optimum=solve_multiple_shooting(problem,guess,opts);
+            check(optimum.complete() && optimum.states==desired && optimum.controls==guess.controls &&
+                      optimum.optimization.objective==0. && optimum.optimization.iterations==0 &&
+                      optimum.optimization.function_evaluations==1,
+                  "Prescribed zero state at a two-sided derivative boundary permits the exact feasible optimum");
+            const int offset=cold?2:0;
+            check(calls.size()==static_cast<std::size_t>(offset+8),
+                  "Exactly three first-node numerical calls and five later calls, plus optional rollout");
+            for(const auto& call:calls)
+                check(call.p==problem.parameters && (call.t!=2. || call.x==problem.initial_state),
+                      "Numerical defects never perturb prescribed parameters or prescribed initial state");
+            if(cold)check(calls[0].t==2. && calls[1].t==3. && calls[0].x==scalar(0.) && calls[1].x==scalar(1.),
+                          "Cold rollout preserves its nominal map order");
+            check(calls[offset].u==scalar(1.) && calls[offset+1].u(0)<1. && calls[offset+2].u(0)>1. &&
+                      calls[offset+3].x==scalar(1.) && calls[offset+4].x(0)<1. && calls[offset+5].x(0)>1. &&
+                      calls[offset+6].u(0)<1. && calls[offset+7].u(0)>1.,
+                  "First input probes and later state/input probes follow the original requested order");
+            for(int j=offset;j<offset+8;++j)
+                check(calls[j].t==(j<offset+3?2.:3.),"Each numerical probe retains its interval time");
+
+            // Now a later free node is itself at the boundary. Its state
+            // derivative is required, unlike the derivative at the first node.
+            guess.controls.setZero();guess.states=Matrix::Zero(1,3);calls.clear();
+            const auto failed=solve_multiple_shooting(problem,guess,opts);
+            check(failed.optimization.status==NumericalStatus::numerical_failure &&
+                      calls.size()==6 && calls[3].x==scalar(0.) && calls[4].x(0)<0.,
+                  "A later free-node invalid state derivative remains a numerical failure");
+        }
+    }
+    // Nonoptimal one-interval initial guess; independent reduction minimizes
+    // .5*u^2+.5*(u-3)^2, with unique u=1.5 and x1=u.
+    MultipleShootingProblem p;
+    p.initial_state=scalar(0.);p.horizon=1;p.system={1,1,0,0,1.,{}, {}};
+    bool held=true;
+    p.system.transition.value=[&](double,const Vector& x,const Vector& u,const Vector&){
+        held=held&&x==p.initial_state;return scalar(std::sqrt(x(0))+u(0));};
+    p.stage_cost=[](double,const Vector&,const Vector& u){return StageObjectiveEvaluation{.5*u.squaredNorm(),scalar(0.),u};};
+    p.terminal_cost=[](double,const Vector& x){const Vector r=x-scalar(3.);return ObjectiveEvaluation{.5*r.squaredNorm(),r};};
+    NonlinearProgramOptions opts;opts.feasibility_tolerance=1e-8;opts.optimality_tolerance=1e-7;
+    const auto optimum=solve_multiple_shooting(p,{},opts);
+    check(optimum.complete() && optimum.optimization.iterations>0 && held &&
+              std::abs(optimum.controls(0)-1.5)<1e-6 && std::abs(optimum.states(0,1)-1.5)<1e-6 &&
+              std::abs(optimum.optimization.objective-2.25)<1e-10,
+          "Numerical first-node input-only defects retain the independent nonoptimal-start solution");
+    bool rejected=false;
+    try {(void)evaluate_model_jacobian(p.system.transition,{0.,scalar(0.),scalar(1.),Vector{}});}
+    catch(const NonfiniteEvaluation&){rejected=true;}
+    check(rejected,"Public full Jacobians still validate the state derivative at the prescribed point");
+    for(bool joint:{false,true}) {
+        const auto invalid=[](double,const Vector&,const Vector&,const Vector&){
+            return ModelJacobian{Matrix::Constant(1,1,std::numeric_limits<double>::infinity()),
+                                 Matrix::Ones(1,1),Matrix(1,0)};};
+        if(joint)p.system.transition.joint=[&](double t,const Vector& x,const Vector& u,const Vector& q){
+            return ModelEvaluation{p.system.transition.value(t,x,u,q),invalid(t,x,u,q)};};
+        else p.system.transition.jacobian=invalid;
+        const auto failed=solve_multiple_shooting(p,{},opts);
+        check(failed.optimization.status==NumericalStatus::numerical_failure,
+              "Supplied analytic or joint state derivative validation remains strict at the prescribed node");
+        p.system.transition.jacobian={};p.system.transition.joint={};
+    }
+    // A genuinely requested invalid input derivative cannot be discarded.
+    p.system.transition.value=[](double,const Vector&,const Vector& u,const Vector&){return scalar(std::sqrt(u(0)));};
+    const auto failed=solve_multiple_shooting(p,{},opts);
+    check(failed.optimization.status==NumericalStatus::numerical_failure,
+          "Required first-node input derivative remains strictly validated");
+}
+
 } // namespace
 
 int main() {
@@ -550,4 +930,7 @@ int main() {
     const auto failed = NonlinearMpc(problem).solve(2., scalar(-0.1));
     check(failed.optimization.status == NumericalStatus::infeasible && !failed.first_input(),
           "A fixed initial state outside its node bounds cannot issue a command");
+    representable_affine_time_grid();
+    prescribed_numeric_shooting_parameters();
+    prescribed_initial_shooting_state();
 }

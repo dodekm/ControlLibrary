@@ -1,5 +1,7 @@
 #include <control_library/discretization.hpp>
 
+#include "../src/discretization_internal.hpp"
+
 #include <Eigen/Eigenvalues>
 #include <unsupported/Eigen/MatrixFunctions>
 
@@ -240,6 +242,201 @@ void test_nonnormal_covariance_moments() {
     }
 }
 
+void test_connected_mixed_diagonal_weights() {
+    const double small = 0x1p-1000, large = 0x1p1000;
+    const auto relative = [](double actual,double expected,const char* name) {
+        check(std::isfinite(actual) && std::abs(actual/expected-1.)<3e-13,name);
+    };
+    Matrix a=Matrix::Zero(2,2), w=Matrix::Zero(2,2);
+    a(0,1)=1.; w.diagonal()<<large,small;
+    auto q=discretize_process_noise_covariance(model(a,Matrix(2,0)),w,1.);
+    relative(q(0,0),large,"Connected nilpotent larger variance");
+    relative(q(1,1),small,"Connected nilpotent small variance");
+    relative(q(0,1),small/2.,"Connected nilpotent small cross covariance");
+    check(q(0,1)==q(1,0),"Band covariance remains symmetric");
+    a.setZero();a(1,0)=1.;w.diagonal()<<small,large;
+    q=discretize_process_noise_covariance(model(a,Matrix(2,0)),w,1.);
+    relative(q(0,0),small,"Reversed connected small variance");
+    relative(q(1,1),large,"Reversed connected larger variance");
+    relative(q(0,1),small/2.,"Reversed connected small cross covariance");
+    {
+        const auto plant=model(Matrix::Zero(1,1),Matrix::Ones(1,1));
+        const ContinuousQuadraticCost running{Matrix::Constant(1,1,small),
+                                              Matrix::Zero(1,1),Matrix::Constant(1,1,large)};
+        const auto cost=discretize_quadratic_cost(plant,running,1.);
+        const auto joint=detail::discretize_zoh_and_cost(plant,running,1.);
+        for (const auto* c : {&cost,&joint.cost}) {
+            relative(c->Q(0,0),small,"Small held state cost remains representable");
+            relative(c->N(0,0),small/2.,"Small held cross cost remains representable");
+            relative(c->R(0,0),large,"Large held input cost");
+        }
+        check(joint.model.A(0,0)==1.&&joint.model.B(0,0)==1.,
+              "Splitting diagonal cost leaves the exact joint transition");
+    }
+    {
+        Matrix f=Matrix::Zero(3,3),v=Matrix::Zero(3,3);
+        f(0,1)=f(1,2)=1.;v.diagonal()<<large,1.,small;
+        const auto r=discretize_process_noise_covariance(model(f,Matrix(3,0)),v,1.);
+        // exp(A*t) = I + A*t + A^2*t^2/2; integrate the products of
+        // its individual source columns using the exact polynomial moments.
+        relative(r(0,0),large,"Large connected three-band variance");
+        relative(r(0,1),.5,"Intermediate connected three-band covariance");
+        relative(r(0,2),small/6.,"Small connected three-band covariance");
+        relative(r(1,1),1.,"Intermediate connected three-band variance");
+        relative(r(1,2),small/2.,"Small adjacent connected covariance");
+        relative(r(2,2),small,"Small connected three-band variance");
+        check(r==r.transpose(),"Three-band result is symmetric");
+    }
+    {
+        // Cover every possible binary exponent band, including a positive
+        // subnormal variance, in a fully connected nilpotent chain.
+        Matrix f=Matrix::Zero(5,5),v=Matrix::Zero(5,5);
+        f.diagonal(1).setOnes();
+        const double tiny=0x1p-1060;
+        v.diagonal()<<0x1p1020,0x1p500,0x1p-20,0x1p-540,tiny;
+        const auto r=discretize_process_noise_covariance(model(f,Matrix(5,0)),v,1.);
+        check(r(4,4)==tiny && r(3,4)==.5*tiny && r==r.transpose(),
+              "The fifth binary band retains its subnormal variance and covariance");
+        check(std::abs(r(0,4)-tiny/120.)<=2.*std::numeric_limits<double>::denorm_min(),
+              "A subnormal covariance traversing four couplings remains representable");
+    }
+    {
+        a.setZero();a(0,1)=1.;w.diagonal()<<1.,2.;
+        auto r=discretize_process_noise_covariance(model(a,Matrix(2,0)),w,1.);
+        relative(r(0,0),5./3.,"Ordinary coupled diagonal covariance unchanged");
+        relative(r(0,1),1.,"Ordinary coupled diagonal cross covariance");
+        w << 2.,.5,.5,1.;
+        r=discretize_process_noise_covariance(model(a,Matrix(2,0)),w,1.);
+        relative(r(0,0),17./6.,"Correlated ordinary PSD weight unchanged");
+        relative(r(0,1),1.,"Correlated ordinary cross covariance");
+        w.setZero();w.diagonal()<<0x1p1023,small;
+        bool rejected=false;
+        try {(void)discretize_process_noise_covariance(model(a,Matrix(2,0)),w,4.);}
+        catch (const std::overflow_error&) {rejected=true;}
+        check(rejected,"A truly out-of-range variance in a binary band remains invalid");
+    }
+}
+
+void test_independent_stiff_modes() {
+    // Reorder non-adjacent states into a fast Jordan block and one slow mode.
+    // For T=1, the fast block integrals are the first three moments of
+    // exp(-2*s), with hT large enough that the omitted tail is below binary64.
+    const double slow = -0.5 * std::expm1(-2.0);
+    const double input_gain = -std::expm1(-1.0);
+    Matrix expected = Matrix::Zero(3, 3);
+    expected(0, 0) = 0.75;
+    expected(2, 2) = 0.5;
+    expected(0, 2) = expected(2, 0) = 0.25;
+    expected(1, 1) = slow;
+    for (int exponent : {24, 40, 52, 60}) {
+        const double h = std::ldexp(1.0, exponent);
+        Matrix a = Matrix::Zero(3, 3);
+        a.diagonal() << -h, -1.0, -h;
+        a(0, 2) = h;
+        Matrix weight = Matrix::Zero(3, 3);
+        weight.diagonal() << h, 1.0, h;
+        const auto covariance = discretize_process_noise_covariance(
+            model(a, Matrix(3, 0)), weight, 1.0);
+        matrix_near(covariance, expected, 1e-12,
+                    "Independent fast dynamics must not alter slow covariance");
+
+        Matrix b = Matrix::Zero(3, 1);
+        b(1, 0) = 1.0;
+        const auto plant = model(a.transpose(), b);
+        const ContinuousQuadraticCost running{weight, Matrix::Zero(3, 1), Matrix::Ones(1, 1)};
+        const auto cost = discretize_quadratic_cost(plant, running, 1.0);
+        const auto combined = detail::discretize_zoh_and_cost(plant, running, 1.0);
+        Matrix expected_N = Matrix::Zero(3, 1);
+        expected_N(1, 0) = input_gain - slow;
+        const double expected_R = 2.0 - 2.0 * input_gain + slow;
+        for (const auto* result : {&cost, &combined.cost}) {
+            matrix_near(result->Q, expected, 1e-12, "Independent state-cost block");
+            matrix_near(result->N, expected_N, 1e-12, "Held-input cross moment");
+            near(result->R(0, 0), expected_R, 1e-12, "Held-input energy");
+        }
+        Matrix expected_A = Matrix::Zero(3, 3);
+        expected_A(1, 1) = std::exp(-1.0);
+        matrix_near(combined.model.A, expected_A, 1e-12, "Independent sampled transition");
+        matrix_near(combined.model.B, input_gain * b, 1e-12, "Independent sampled input gain");
+    }
+
+    // Correlated noise crosses the dynamics-only partition. A valid split
+    // must use both sparsity patterns and keep these terms, including the
+    // one induced indirectly by the Jordan coupling.
+    Matrix a = Matrix::Zero(3, 3);
+    a.diagonal() << -2.0, -1.0, -2.0;
+    a(0, 2) = 2.0;
+    Matrix weight = Matrix::Identity(3, 3);
+    weight(1, 2) = weight(2, 1) = 0.25;
+    const auto covariance = discretize_process_noise_covariance(
+        model(a, Matrix(3, 0)), weight, 1.0);
+    near(covariance(1, 2), -0.25 * std::expm1(-3.0) / 3.0, 1e-13,
+         "Correlated state across dynamics-only blocks");
+    near(covariance(1, 0), 0.5 * (1.0 - 4.0 * std::exp(-3.0)) / 9.0, 1e-13,
+         "Indirect cross-covariance through Jordan coupling");
+}
+
+void test_rotated_correlated_stiff_covariance() {
+    // A diagonal system with correlated noise has a closed-form integral
+    // entry by entry. Rotating both A and W gives a dense, stiff, nonseparable
+    // problem with the same analytic covariance in the original eigenbasis.
+    const Vector rates = (Vector(2) << 1.0 / 256.0, 1024.0).finished();
+    const Matrix a = -rates.asDiagonal().toDenseMatrix();
+    Matrix w(2, 2), u(2, 2);
+    w << 2.0, 1.0, 1.0, 2.0;
+    u << 0.6, -0.8, 0.8, 0.6;
+    const auto modal = model(a, Matrix(2, 0));
+    const auto rotated = model(u * a * u.transpose(), Matrix(2, 0));
+    const Matrix rotated_w = u * w * u.transpose();
+    const auto reference = [&](double t) {
+        Matrix expected(2, 2);
+        for (Eigen::Index j = 0; j < 2; ++j)
+            for (Eigen::Index i = 0; i < 2; ++i) {
+                const double r = rates(i) + rates(j);
+                expected(i, j) = -w(i, j) * std::expm1(-r * t) / r;
+            }
+        return expected;
+    };
+    const auto phi = [&](double t) -> Matrix {
+        // Independent transition: do not use discretize_zoh or a matrix
+        // exponential from the numerical implementation under test.
+        return u * (-t * rates.array()).exp().matrix().asDiagonal() * u.transpose();
+    };
+    const auto compare_components = [&](const Matrix& actual, double t) {
+        const Matrix expected = reference(t);
+        const Matrix projected = u.transpose() * actual * u;
+        // The slow-mode pole is represented through cancellation of O(1024)
+        // entries. Allow the corresponding small absolute drift. Check the
+        // much smaller covariance entries separately, rather than masking
+        // their errors by the norm of the dominant slow variance.
+        near(projected(0, 0), expected(0, 0), 4e-12, "Rotated stiff slow covariance");
+        near(projected(0, 1), expected(0, 1), 3e-14, "Rotated correlated covariance (01)");
+        near(projected(1, 0), expected(1, 0), 3e-14, "Rotated correlated covariance (10)");
+        near(projected(1, 1), expected(1, 1), 3e-14, "Rotated stiff fast covariance");
+    };
+    Matrix q_full, q_short, q_long;
+    for (double t : {1.0, 0.25, 0.75}) {
+        const Matrix expected = reference(t);
+        const Matrix diagonal = discretize_process_noise_covariance(modal, w, t);
+        for (Eigen::Index j = 0; j < 2; ++j)
+            for (Eigen::Index i = 0; i < 2; ++i)
+                near(diagonal(i, j), expected(i, j), 2e-14 * expected(i, j),
+                     "Independent correlated diagonal covariance");
+        const Matrix q = discretize_process_noise_covariance(rotated, rotated_w, t);
+        compare_components(q, t);
+        if (t == 1.0) q_full = q;
+        else if (t == 0.25) q_short = q;
+        else q_long = q;
+    }
+    const Matrix phi_short = phi(0.25), phi_long = phi(0.75);
+    const Matrix short_then_long = q_long + phi_long * q_short * phi_long.transpose();
+    const Matrix long_then_short = q_short + phi_short * q_long * phi_short.transpose();
+    compare_components(short_then_long, 1.0);
+    compare_components(long_then_short, 1.0);
+    matrix_near(short_then_long, q_full, 5e-12, "Unequal covariance subinterval composition");
+    matrix_near(long_then_short, q_full, 5e-12, "Reversed unequal covariance subinterval composition");
+}
+
 void test_uncoupled_scales() {
     // Different physical units may span a larger range than a single
     // normalizing factor can represent. Retain the cross term as well.
@@ -355,6 +552,9 @@ int main() {
         test_nondiagonal_quadrature_references();
         test_stiff_and_scaled_integrals();
         test_nonnormal_covariance_moments();
+        test_independent_stiff_modes();
+        test_connected_mixed_diagonal_weights();
+        test_rotated_correlated_stiff_covariance();
         test_uncoupled_scales();
         test_validation();
     } catch (const std::exception& e) {

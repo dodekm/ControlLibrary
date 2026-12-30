@@ -59,6 +59,9 @@ struct FrequencyRobustnessResult {
 /// multiplied in the desired order before calling this function. Singular values depend on
 /// channel scaling. A singular point reports infinite S and T peaks as an undefined inverse.
 /// SISO crossings use linear interpolation of magnitude and locally unwrapped phase in frequency.
+/// For a complex sample near unit magnitude, the exact represented sign of
+/// |L|²-1 distinguishes a true unity endpoint from a rounded hypot of one.
+/// Scaled magnitude gaps also preserve tiny strict interpolation brackets.
 /// Intervals with a zero endpoint are skipped because both margin calculations require phase.
 /// Constant intervals on a crossover level are omitted because the crossing is not unique.
 /// The grid may miss crossings and peaks. These results do not establish closed-loop stability.
@@ -66,6 +69,9 @@ struct FrequencyRobustnessResult {
 /// @param loop_response One finite square complex loop matrix per grid point.
 /// @param relative_singular_tolerance Nonnegative multiplier of 1 + ||L||_F for the
 /// return-difference rank test. A negative value selects epsilon times the channel count.
+/// For a real scalar loop, ambiguous rounded comparisons are resolved using
+/// the exact represented inequality |1+L| <= tolerance*(1+|L|); equality is
+/// still singular. Complex scalar and MIMO measures retain their numerical tests.
 /// @return Sampled measures and SISO crossover estimates.
 /// @throws std::invalid_argument If the grid, matrices or tolerance are invalid.
 /// @throws std::overflow_error If a required numerical result cannot be represented.
@@ -116,6 +122,8 @@ struct LoopRobustnessCertificate {
 /// Small gain guarantees stability for stable perturbations with induced L2 norm strictly
 /// below the reported radius. Include internal states of interconnected components in the
 /// loop realization when they must be certified.
+/// Severe feedback cancellation may require exact represented realization/solve checks;
+/// unresolved cancellation returns numerical_failure and no radius.
 /// @param loop Square continuous loop transfer realization L.
 /// @param storage Candidate symmetric positive definite quadratic storage.
 /// @param gain_bound Strict positive bound to test for S or T.
@@ -127,6 +135,7 @@ LoopRobustnessCertificate certify_loop_robustness(
     LoopPerturbation perturbation = LoopPerturbation::additive);
 
 /// Verify an all-frequency robustness radius for a discrete negative-feedback loop.
+/// @details Severe feedback cancellation uses the same conservative checks as the continuous overload.
 /// @param loop Square discrete loop transfer realization L.
 /// @param storage Candidate symmetric positive definite quadratic storage in loop coordinates.
 /// @param gain_bound Strict positive bound to test for the induced l2 gain of S or T.

@@ -66,7 +66,38 @@ P_k^s=L P_k L^\top + G_k Q_k G_k^\top + C_k G_k^\top.
 \]
 
 This conditional covariance form avoids subtracting two nearly equal variances.
-When \(Q_k=0\) and \(V\) is positive definite, the first two terms vanish exactly.
+
+For exactly zero process covariance and an exactly upper or lower triangular
+transition with an accepted positive-definite forecast, the conditional affine
+relation determines the preceding smoothed mean uniquely: `F*m = m_next - b`.
+The coupled mean now uses direct triangular substitution rather than cancelling
+the filtered mean against a covariance-derived inverse gain. A guarded exact
+signed-product numerator and adjacent quotient midpoint checks retain small
+affine tails and subnormal boundary rounding in each represented row. Previous
+solved coordinates are still binary64, not an exact arbitrary-precision system
+solve. The forecast and consistency checks are unchanged;
+nontriangular and nonzero-noise coupled mean updates retain their original path.
+A truly unrepresentable solved coordinate returns failure without a partial
+trajectory.
+
+For the dense backward pass, if an ordinary corrected mean row is nonfinite
+even though the represented predicted mean and gain are finite, the original
+filtered mean and signed endpoint-gain products are summed before rounding the
+corrected coordinate. The intermediate innovation or correction need not fit
+in binary64. A genuinely nonfinite final mean still fails, with no partial
+trajectory. Already finite mean rows and the forecast calculation
+are unchanged; this is not a general correction to cancellation in finite rows
+or to an unrepresentable forecast.
+
+When the transition, posterior/forecast covariances and process covariance are exactly diagonal, evaluate each independent scalar channel using its nonnegative conditional variance `P*Q/(a*a*P+Q)` rather than constructing `1-G*a`. This avoids a spurious variance proportional to squared roundoff times a large prior, including when a noise-free channel is adjacent to a stochastic one. A deterministic channel with positive forecast uses `G=1/a`, independent of the rounding of that forecast variance; the general dense Joseph covariance form and validation remain unchanged. Binary-exponent product/ratio evaluation recovers a representable gain when `a*P` alone is subnormal or underflows, and a representable conditional covariance when `Q/forecast` alone is subnormal or underflows. The original positive-forecast and consistency checks still apply; this is not support for a singular forecast or a promise to recover every possible extreme-scale intermediate.
+When \(Q_k=0\) and \(V\) is positive definite, the first two terms vanish exactly. For this deterministic dense path, once the
+forecast, gain and consistency checks have succeeded, a nonfinite element of
+`G*P_next` or `lag*G.transpose()` is retried as an exact signed dot product
+of the represented finite operands. The covariance is recomputed if the lag
+was repaired, then checked for finite positive semidefiniteness as before.
+Ordinary finite products, stochastic Joseph terms, genuine unrepresentable
+moments and failed PSD checks retain their original semantics. This is not a
+general correction to finite cancellation, forecast range or gain accuracy.
 `lag_one_covariances[k]` is \(C_k=\mathrm{Cov}(x_k,x_{k+1}\mid y)\), not its
 transpose and not the raw moment. To form the latter for identification, add
 \(m_k^s(m_{k+1}^s)^\top\). With dense dimension \(n\), the serial pass takes
@@ -104,3 +135,25 @@ different units, small process noise, singular forecasts and inconsistent record
 - [Särkkä and García-Fernández, *Temporal Parallelization of Bayesian Smoothers*](https://arxiv.org/abs/1905.13002)
   develop a parallel scan alternative. This implementation uses a serial recursion,
   with no accelerator dependency or claim of parallel speedup.
+
+### Independent scalar state updates
+
+Exactly diagonal intervals use the scalar conditional mean. For a deterministic
+channel (`Q=0`), the earlier smoothed mean is `(next_smoothed_mean-offset)/a`.
+This avoids losing the next estimate in cancellation against a distant filtered
+mean. For a stochastic channel, the equivalent conditional form is
+`(Q*x + a*P*(next_smoothed_mean-offset))/(a*a*P+Q)`.
+The ordinary path uses scaled contributions; severe cancellation, subnormal
+ratios/products or nonfinite intermediates are evaluated with a guarded signed
+binary numerator and denominator. An affine forecast whose separate multiply
+overflows can use fused multiply-add when its combined prediction is finite.
+These safeguards preserve numerical state information in independent modes.
+The scalar forecast covariance `a*a*P+Q` is also reconstructed before rounding
+when intermediate range or a subnormal forecast makes the ordinary product
+unreliable. For unusual smoothing-gain or variance range, gain and lag products
+are kept in exponent-separated form; the final lag and the positive conditional
+variance terms are rounded independently. A gain that cannot itself be stored
+as a finite binary64 value need not lose representable lag, covariance or state.
+The forecast must still round to a positive finite variance and the final
+moments must be finite. Other general dense mean paths are unchanged; genuine
+failures return no partial trajectory.

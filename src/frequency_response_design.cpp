@@ -8,6 +8,8 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace control_library {
 namespace {
@@ -31,6 +33,40 @@ double scaled_ratio(double value, double numerator, double denominator) {
                        value_exp + numerator_exp - denominator_exp);
 }
 
+// Both record scales are constant across all Welch frequency bins. Retain
+// their exponent/fraction decomposition, without reassociating the original
+// multiply-then-divide (the fractional ratio itself is not precomputed).
+class WelchResponseScale {
+  public:
+    WelchResponseScale(double numerator, double denominator) {
+        int numerator_exp, denominator_exp;
+        numerator_fraction_ = std::frexp(numerator, &numerator_exp);
+        denominator_fraction_ = std::frexp(denominator, &denominator_exp);
+        exponent_ = numerator_exp - denominator_exp;
+    }
+
+    double apply(double value) const {
+        int value_exp;
+        const double value_fraction = std::frexp(value, &value_exp);
+        return std::scalbn(value_fraction * numerator_fraction_ / denominator_fraction_,
+                           value_exp + exponent_);
+    }
+
+  private:
+    double numerator_fraction_, denominator_fraction_;
+    int exponent_;
+};
+
+double segment_scale(const Vector& record, Eigen::Index start, Eigen::Index length,
+                     bool detrend) {
+    const auto block = record.segment(start,length);
+    if (!detrend)
+        return block.cwiseAbs().maxCoeff();
+    const double low=block.minCoeff(), high=block.maxCoeff();
+    // Mixed signs can make the full range larger than DBL_MAX.
+    return low<0 && high>0 ? std::max(-low,high) : high-low;
+}
+
 // Only complete segments participate. With detrending, a disconnected segment
 // may have an arbitrarily large constant offset but contribute no power.
 // Overlapping segments share samples, so use one range for their union.
@@ -41,13 +77,8 @@ double welch_scale(const Vector& record, Eigen::Index used, Eigen::Index length,
     }
     const auto block_length = overlap == 0 ? length : used;
     double scale = 0;
-    for (Eigen::Index start = 0; start < used; start += block_length) {
-        const auto block = record.segment(start, block_length);
-        const double low = block.minCoeff(), high = block.maxCoeff();
-        // Mixed signs can make the full range larger than DBL_MAX.
-        const double range = low < 0 && high > 0 ? std::max(-low, high) : high - low;
-        scale = std::max(scale, range);
-    }
+    for (Eigen::Index start = 0; start < used; start += block_length)
+        scale = std::max(scale,segment_scale(record,start,block_length,true));
     return scale;
 }
 
@@ -70,6 +101,185 @@ void prepare_segment(Vector& segment, const Vector& record, Eigen::Index start, 
         segment.array() -= mean;
     }
     segment.array() *= window.array();
+}
+
+// Wide binary exponents are needed for spectral *powers*: a nonzero FFT
+// amplitude may be representable while its square, cross power, or the final
+// product of powers is not. Keep these exponents separate from the binary64
+// significands and round only when returning the requested physical ratio.
+struct SpectralNumber {
+    double fraction{};
+    int exponent{};
+};
+
+SpectralNumber spectral_number(double value, int exponent=0) {
+    if(value==0.)
+        return {};
+    int shift=0;
+    const double fraction=std::frexp(value,&shift);
+    return {fraction,exponent+shift};
+}
+
+SpectralNumber spectral_product(SpectralNumber a,SpectralNumber b) {
+    return spectral_number(a.fraction*b.fraction,a.exponent+b.exponent);
+}
+
+SpectralNumber spectral_add(SpectralNumber a,SpectralNumber b) {
+    if(a.fraction==0.)return b;
+    if(b.fraction==0.)return a;
+    if(a.exponent<b.exponent)std::swap(a,b);
+    return spectral_number(a.fraction+std::scalbn(b.fraction,b.exponent-a.exponent),
+                           a.exponent);
+}
+
+SpectralNumber spectral_negative(SpectralNumber a) { return {-a.fraction,a.exponent}; }
+
+bool spectral_greater(SpectralNumber a,SpectralNumber b) {
+    // All callers compare nonnegative powers.
+    if(a.fraction==0. || b.fraction==0.)
+        return a.fraction>b.fraction;
+    return a.exponent!=b.exponent ? a.exponent>b.exponent : a.fraction>b.fraction;
+}
+
+double spectral_ratio(SpectralNumber a,SpectralNumber b) {
+    if(a.fraction==0.)return 0.;
+    return std::scalbn(a.fraction/b.fraction,a.exponent-b.exponent);
+}
+
+SpectralNumber spectral_norm2(SpectralNumber real,SpectralNumber imag) {
+    return spectral_add(spectral_product(real,real),spectral_product(imag,imag));
+}
+
+// Keep a compensated signed sum for cross spectra. Auto powers are
+// nonnegative, whereas a weak cross contribution may reappear after two
+// strong terms cancel. The residual itself retains its independent exponent.
+class SpectralSignedSum {
+  public:
+    void add(SpectralNumber value) {
+        if(value.fraction==0.)return;
+        if(main_.fraction==0.) { main_=value;return; }
+        if(main_.exponent<value.exponent)std::swap(main_,value);
+        if(main_.exponent-value.exponent>54) {
+            correction_=spectral_add(correction_,value);
+            return;
+        }
+        const double shifted=std::scalbn(value.fraction,value.exponent-main_.exponent);
+        const double sum=main_.fraction+shifted;
+        const double virtual_value=sum-main_.fraction;
+        const double residual=(main_.fraction-(sum-virtual_value))+(shifted-virtual_value);
+        correction_=spectral_add(correction_,spectral_number(residual,main_.exponent));
+        main_=spectral_number(sum,main_.exponent);
+    }
+
+    SpectralNumber value() const { return spectral_add(main_,correction_); }
+
+  private:
+    SpectralNumber main_,correction_;
+};
+
+struct SpectralBin {
+    SpectralNumber input,output;
+    SpectralSignedSum cross_real,cross_imag;
+
+    void accumulate(Complex u,Complex y,SpectralNumber input_scale,
+                    SpectralNumber output_scale) {
+        const auto ur=spectral_product(spectral_number(u.real()),input_scale);
+        const auto ui=spectral_product(spectral_number(u.imag()),input_scale);
+        const auto yr=spectral_product(spectral_number(y.real()),output_scale);
+        const auto yi=spectral_product(spectral_number(y.imag()),output_scale);
+        input=spectral_add(input,spectral_norm2(ur,ui));
+        output=spectral_add(output,spectral_norm2(yr,yi));
+        cross_real.add(spectral_product(yr,ur));
+        cross_real.add(spectral_product(yi,ui));
+        cross_imag.add(spectral_product(yi,ur));
+        cross_imag.add(spectral_negative(spectral_product(yr,ui)));
+    }
+};
+
+// The ordinary pass uses record-global scales. Detect a dynamic span that
+// could zero a separate nonzero segment before its FFT. The conservative
+// dispatch headroom also covers subtracting nearby raw samples when detrending.
+bool wide_component_range(const double* values,Eigen::Index count,double cutoff) {
+    // Use an order-independent bitwise reduction rather than short-circuit
+    // scalar branching over each bin. Compilers can vectorize this scan.
+    unsigned risk=0;
+    for(Eigen::Index i=0;i<count;++i) {
+        const double magnitude=std::abs(values[i]);
+        risk |= static_cast<unsigned>((magnitude>0.) & (magnitude<cutoff));
+    }
+    return risk!=0;
+}
+
+bool wide_record_range(const Vector& record,Eigen::Index used,double scale) {
+    const double cutoff=std::scalbn(scale,-400);
+    return cutoff>0. && wide_component_range(record.data(),used,cutoff);
+}
+
+bool wide_spectrum_range(const ComplexVector& spectrum) {
+    // std::complex<double> arrays provide adjacent real and imaginary
+    // components for array-oriented access; no copy or temporary allocation.
+    return wide_component_range(reinterpret_cast<const double*>(spectrum.data()),
+                                2*spectrum.size(),0x1p-480);
+}
+
+// Exceptional range path: normalize each complete segment locally rather
+// than erasing a weak segment with a scale set by an unrelated strong one.
+// FFTs still operate in ordinary binary64; this does not reconstruct terms
+// lost to cancellation/rounding *inside* a single segment's FFT.
+FrequencyResponseEstimate range_safe_welch(FrequencyResponseEstimate result,
+    const Vector& input,const Vector& output,const Vector& window,
+    Eigen::Index step,bool detrend,WelchWindow kind,double relative_floor,
+    bool output_has_power) {
+    const auto length=window.size(), bins=result.response.size();
+    std::vector<SpectralBin> powers(static_cast<std::size_t>(bins));
+    Vector input_segment(length),output_segment(output_has_power?length:0);
+    ComplexVector u(bins),y(output_has_power?bins:0);
+    Eigen::FFT<double> fft;
+    fft.SetFlag(Eigen::FFT<double>::HalfSpectrum);
+    for(Eigen::Index segment=0;segment<result.segments;++segment) {
+        const auto start=segment*step;
+        const double su=segment_scale(input,start,length,detrend);
+        const double sy=output_has_power?segment_scale(output,start,length,detrend):0.;
+        if(su>0.) {
+            prepare_segment(input_segment,input,start,su,detrend,window);
+            fft.fwd(u,input_segment);
+        } else {
+            u.setZero();
+        }
+        if(sy>0.) {
+            prepare_segment(output_segment,output,start,sy,detrend,window);
+            fft.fwd(y,output_segment);
+        } else {
+            y.setZero();
+        }
+        if(detrend && kind==WelchWindow::rectangular)
+            u(0)=Complex(0.,0.);
+        const auto input_units=spectral_number(su),output_units=spectral_number(sy);
+        for(Eigen::Index k=0;k<bins;++k)
+            powers[static_cast<std::size_t>(k)].accumulate(u(k),sy>0.?y(k):Complex(0.,0.),
+                                                        input_units,output_units);
+    }
+    SpectralNumber peak;
+    for(const auto& bin:powers)
+        if(spectral_greater(bin.input,peak))peak=bin.input;
+    const auto floor=spectral_product(spectral_number(relative_floor),peak);
+    for(Eigen::Index k=0;k<bins;++k) {
+        const auto& bin=powers[static_cast<std::size_t>(k)];
+        if(!spectral_greater(bin.input,floor))continue;
+        const auto cross_real=bin.cross_real.value(),cross_imag=bin.cross_imag.value();
+        const Complex response(spectral_ratio(cross_real,bin.input),
+                               spectral_ratio(cross_imag,bin.input));
+        if(!std::isfinite(response.real())||!std::isfinite(response.imag()))
+            throw std::overflow_error("Estimated frequency response is out of range");
+        result.response(k)=response;
+        result.excited[k]=true;
+        if(bin.output.fraction>0.) {
+            const auto cross=spectral_norm2(cross_real,cross_imag);
+            result.coherence(k)=std::min(1.0,spectral_ratio(cross,
+                spectral_product(bin.input,bin.output)));
+        }
+    }
+    return result;
 }
 
 Eigen::Index chirp_convolution_length(Eigen::Index length, double relative_floor) {
@@ -153,7 +363,7 @@ class ChirpTransform {
 bool needs_native_spectra(const Vector& input_power, const Vector& output_power, double relative_floor,
                            Eigen::Index length, Eigen::Index segments) {
     const double input_peak = input_power.maxCoeff();
-    const double output_peak = output_power.maxCoeff();
+    const double output_peak = output_power.size() ? output_power.maxCoeff() : 0.0;
     const double floor = relative_floor * input_peak;
     const double amplitude_floor = std::sqrt(floor);
     // Compare amplitudes near the mask boundary or a nearly cancelled output.
@@ -248,6 +458,7 @@ estimate_frequency_response(const Vector& input, const Vector& output, double sa
         return result;
     }
     const double output_scale = welch_scale(output, used, length, overlap, detrend);
+    const bool output_has_power = output_scale > 0.0;
     Vector window = Vector::Ones(length);
     if (options.window == WelchWindow::hann) {
         for (Eigen::Index k = 0; k < length; ++k) {
@@ -255,17 +466,28 @@ estimate_frequency_response(const Vector& input, const Vector& output, double sa
             window(k) = sine * sine;
         }
     }
+    const auto exceptional = [&] {
+        return range_safe_welch(std::move(result),input,output,window,step,detrend,
+                                options.window,relative_floor,output_has_power);
+    };
+    if(wide_record_range(input,used,input_scale) ||
+       (output_has_power && wide_record_range(output,used,output_scale)))
+        return exceptional();
+
     Vector input_power = Vector::Zero(bins);
-    Vector output_power = Vector::Zero(bins);
-    ComplexVector cross_power = ComplexVector::Zero(bins);
-    Vector input_segment(length), output_segment(length);
-    ComplexVector u(bins), y(bins);
+    // A flat detrended (or all-zero) output needs no output FFT. Avoid the
+    // corresponding four work buffers; its cross/output powers are zero.
+    Vector output_power = Vector::Zero(output_has_power ? bins : 0);
+    ComplexVector cross_power = ComplexVector::Zero(output_has_power ? bins : 0);
+    Vector input_segment(length), output_segment(output_has_power ? length : 0);
+    ComplexVector u(bins), y(output_has_power ? bins : 0);
     Eigen::FFT<double> fft;
     fft.SetFlag(Eigen::FFT<double>::HalfSpectrum);
     std::optional<ChirpTransform> chirp;
     if (const auto padded = chirp_convolution_length(length, relative_floor); padded != 0) {
         chirp.emplace(length, padded);
     }
+    bool wide_spectra=false;
     const auto accumulate = [&](ChirpTransform* transform) {
         const auto forward = [&](ComplexVector& spectrum, const Vector& segment) {
             if (transform)
@@ -277,10 +499,18 @@ estimate_frequency_response(const Vector& input, const Vector& output, double sa
             const auto start = segment * step;
             prepare_segment(input_segment, input, start, input_scale, detrend, window);
             forward(u, input_segment);
+            if(wide_spectrum_range(u)) {
+                wide_spectra=true;
+                return;
+            }
             input_power.array() += u.array().abs2();
-            if (output_scale > 0) {
+            if (output_has_power) {
                 prepare_segment(output_segment, output, start, output_scale, detrend, window);
                 forward(y, output_segment);
+                if(wide_spectrum_range(y)) {
+                    wide_spectra=true;
+                    return;
+                }
                 output_power.array() += y.array().abs2();
                 cross_power.array() += y.array() * u.array().conjugate();
             }
@@ -290,6 +520,7 @@ estimate_frequency_response(const Vector& input, const Vector& output, double sa
         }
     };
     accumulate(chirp ? &*chirp : nullptr);
+    if(wide_spectra)return exceptional();
     if (chirp && needs_native_spectra(input_power, output_power, relative_floor, length, result.segments)) {
         chirp.reset();
         input_power.setZero();
@@ -299,13 +530,31 @@ estimate_frequency_response(const Vector& input, const Vector& output, double sa
     }
     // The common window normalization and segment count cancel from both ratios.
     const double input_floor = relative_floor * input_power.maxCoeff();
+    if(wide_spectra ||
+       (output_has_power && wide_component_range(
+           reinterpret_cast<const double*>(cross_power.data()),2*cross_power.size(),0x1p-960)) ||
+       (relative_floor>0. && input_floor<std::numeric_limits<double>::min()
+        && input_power.maxCoeff()>0.))
+        return exceptional();
+    if (!output_has_power) {
+        // Excitation is still determined by input power; response is exactly
+        // zero and coherence stays undefined for a flat output.
+        for (Eigen::Index k = 0; k < bins; ++k) {
+            if (input_power(k) <= input_floor) {
+                continue;
+            }
+            result.response(k) = Complex(0.0, 0.0);
+            result.excited[k] = true;
+        }
+        return result;
+    }
+    const WelchResponseScale response_scale(output_scale, input_scale);
     for (Eigen::Index k = 0; k < bins; ++k) {
         if (input_power(k) <= input_floor) {
             continue;
         }
         const Complex ratio = cross_power(k) / input_power(k);
-        const Complex response(scaled_ratio(ratio.real(), output_scale, input_scale),
-                               scaled_ratio(ratio.imag(), output_scale, input_scale));
+        const Complex response(response_scale.apply(ratio.real()), response_scale.apply(ratio.imag()));
         if (!std::isfinite(response.real()) || !std::isfinite(response.imag())) {
             throw std::overflow_error("Estimated frequency response is out of range");
         }
@@ -357,8 +606,25 @@ ContinuousStateSpace LeadCompensator::state_space() const {
     if (!std::isfinite(pole)) {
         throw std::overflow_error("Lead pole frequency is out of range");
     }
+    double dynamic_gain = gain - upper_gain;
+    if (zero_time_constant != pole_time_constant && -dynamic_gain <= gain) {
+        // Subtracting separately rounded DC and high-frequency gains can
+        // amplify their error into the short dynamic coefficient. Recover
+        // the represented pole-zero difference just as response() does.
+        // Leave an already accurate ordinary coefficient and D unchanged.
+        const double difference =
+            lead_gain(gain, zero_time_constant - pole_time_constant, pole_time_constant);
+        const double recorded = -dynamic_gain;
+        const double peak = std::max(recorded, difference);
+        // Compare nonnegative magnitudes on their own scale. This does
+        // not form a potentially underflowing absolute tolerance.
+        if (recorded < 0.0 ||
+            (peak > 0.0 && std::abs(recorded - difference) / peak >
+                               4.0 * std::numeric_limits<double>::epsilon()))
+            dynamic_gain = -difference;
+    }
     return {Matrix::Constant(1, 1, -pole), Matrix::Constant(1, 1, pole),
-            Matrix::Constant(1, 1, gain - upper_gain), Matrix::Constant(1, 1, upper_gain)};
+            Matrix::Constant(1, 1, dynamic_gain), Matrix::Constant(1, 1, upper_gain)};
 }
 
 LeadCompensator design_lead_compensator(Complex plant_response, double crossover_angular_frequency,

@@ -1,5 +1,7 @@
 #include <control_library/nonlinear_program.hpp>
 
+#include "../src/nonlinear_program_internal.hpp"
+
 #include <Eigen/Cholesky>
 #include <algorithm>
 #include <cmath>
@@ -40,6 +42,74 @@ void nonlinear_equality() {
     check(fit.feasibility_residual <= 1e-6 && fit.stationarity_residual <= 1e-5,
           "Nonlinear equality KKT residuals");
     check(std::abs(fit.constraint_multipliers(0) + 0.5) <= 5e-5, "Signed equality multiplier");
+}
+
+void nonfinite_stationarity_cannot_certify_convergence() {
+    // At the initial point the equality Jacobian is a permutation of I,
+    // giving the SQP step xi=1, xj=0 and duals (2,2). At that accepted
+    // point the Jacobian column j is (M, sign*M). For sign=-1 these
+    // products cancel exactly even when multiplying them separately
+    // overflows, and the remaining stationarity component is cross-2.
+    for (bool sparse : {false, true}) {
+        for (Eigen::Index i : {0, 1}) {
+            const Eigen::Index j = 1 - i;
+            const auto fit = [&](double M, double sign, double cross) {
+                NonlinearProgram problem;
+                problem.objective = [=](const Vector& x) -> ObjectiveEvaluation {
+                    Vector g(2);
+                    g(i) = x(i) + cross * x(j) - 3.;
+                    g(j) = 5. * x(j) + cross * x(i) - 2.;
+                    const double value = .5 * x(i) * x(i) + 2.5 * x(j) * x(j) +
+                                         cross * x(i) * x(j) - 3. * x(i) - 2. * x(j);
+                    return {value, g};
+                };
+                problem.constraints = [=](const Vector& x) -> ValueJacobian {
+                    Vector values(2);
+                    values << x(i) - 1. + (M * x(i)) * x(j),
+                              (1. - x(i) + sign * M * x(i)) * x(j);
+                    Matrix J(2, 2);
+                    J(0, i) = 1. + M * x(j);
+                    J(0, j) = M * x(i);
+                    J(1, i) = (-1. + sign * M) * x(j);
+                    J(1, j) = 1. - x(i) + sign * M * x(i);
+                    return {values, J};
+                };
+                problem.lower_constraints = problem.upper_constraints = Vector::Zero(2);
+                NonlinearProgramOptions options;
+                options.maximum_iterations = 1;
+                if (sparse) {
+                    const detail::SparseConstraintCallback callback = [&](const Vector& x) {
+                        auto evaluation = problem.constraints(x);
+                        detail::SparseConstraintJacobian jacobian = evaluation.jacobian.sparseView();
+                        return detail::SparseConstraintEvaluation{std::move(evaluation.value),
+                                                                  std::move(jacobian)};
+                    };
+                    return detail::solve_nonlinear_program_with_hint(
+                        problem, Vector::Zero(2), options, nullptr, nullptr, nullptr, &callback);
+                }
+                return solve_nonlinear_program(problem, Vector::Zero(2), options);
+            };
+            for (double M : {1e307, 1e308}) {
+                const auto defective = fit(M, -1., -.5);
+                check(defective.status == NumericalStatus::max_iterations && !defective.complete() &&
+                          defective.iterations == 1 && defective.feasibility_residual == 0. &&
+                          defective.solution(i) == 1. && defective.solution(j) == 0. &&
+                          (defective.constraint_multipliers - Vector::Constant(2, 2.)).norm() < 1e-12 &&
+                          defective.stationarity_residual == 2.5,
+                      "Overflowing opposite dual products cannot hide a nonzero KKT component");
+                const auto stationary = fit(M, -1., 2.);
+                check(stationary.complete() && stationary.iterations == 1 &&
+                          stationary.feasibility_residual == 0. &&
+                          stationary.stationarity_residual == 0.,
+                      "Exact cancellation recovers the valid KKT certificate");
+            }
+
+            const auto unrepresentable = fit(1e308, 1., -.5);
+            check(unrepresentable.status == NumericalStatus::numerical_failure &&
+                      !unrepresentable.complete() && std::isinf(unrepresentable.stationarity_residual),
+                  "A genuinely overflowing stationarity norm must not certify convergence");
+        }
+    }
 }
 
 void nonlinear_inequality() {
@@ -281,6 +351,82 @@ void coupled_box_constrained_quadratic() {
           "Fixed-bound multipliers preserve the constrained KKT diagnostics");
 }
 
+void accepted_box_point_uses_actual_gradient_at_iteration_limit() {
+    // The QP curvature starts at identity; the true Hessian is 2. Thus
+    // the one-step corner QP multiplier is +/-3 whereas the actual KKT
+    // multiplier at the accepted point is +/-2. No second update is needed.
+    for (double sign : {-1., 1.}) {
+        NonlinearProgram p;
+        Eigen::Index calls = 0;
+        p.objective = [&](const Vector& x) -> ObjectiveEvaluation {
+            ++calls;
+            const double error = x(0) - 2. * sign;
+            return {error * error, Vector::Constant(1, 2. * error)};
+        };
+        p.lower_variables = Vector::Constant(1, std::min(0., sign));
+        p.upper_variables = Vector::Constant(1, std::max(0., sign));
+        NonlinearProgramOptions o;
+        o.maximum_iterations = 0;
+        const auto initial = solve_nonlinear_program(p, Vector::Constant(1, 2. * sign), o);
+        check(initial.complete() && initial.solution(0) == sign &&
+                  initial.variable_multipliers(0) == 2. * sign && initial.objective == 1. &&
+                  initial.stationarity_residual == 0. && initial.feasibility_residual == 0. &&
+                  initial.complementarity_residual == 0. && initial.iterations == 0 &&
+                  initial.function_evaluations == 1 && calls == 1,
+              "Zero-update check certifies the projected active-bound optimum with its true gradient");
+        calls = 0;
+        const auto wrong = solve_nonlinear_program(p, Vector::Zero(1), o);
+        check(!wrong.complete() && wrong.status == NumericalStatus::max_iterations &&
+                  wrong.solution(0) == 0. && wrong.stationarity_residual == 4. && calls == 1,
+              "An active bound with the wrong gradient sign does not certify stationarity");
+        calls = 0;
+        o.maximum_iterations = 1;
+        const auto last = solve_nonlinear_program(p, Vector::Zero(1), o);
+        check(last.complete() && last.solution(0) == sign && last.objective == 1. &&
+                  last.variable_multipliers(0) == 2. * sign && last.stationarity_residual == 0. &&
+                  last.feasibility_residual == 0. && last.complementarity_residual == 0. &&
+                  last.iterations == 1 && last.function_evaluations == 2 && calls == 2,
+              "The final allowed accepted bound uses the actual KKT multiplier without another QP");
+    }
+
+    const double inf = std::numeric_limits<double>::infinity();
+    NonlinearProgram mixed;
+    const Vector point = (Vector(5) << 1., -1., 0.5, 0., 4.).finished();
+    const Vector target = (Vector(5) << 2., -2., 2.5, 0., 4.).finished();
+    mixed.lower_variables = (Vector(5) << -inf, -1., .5, -1., -inf).finished();
+    mixed.upper_variables = (Vector(5) << 1., inf, .5, 1., inf).finished();
+    mixed.objective = [target](const Vector& x) -> ObjectiveEvaluation {
+        const Vector e = x - target;
+        return {e.squaredNorm(), 2. * e};
+    };
+    NonlinearProgramOptions o;
+    o.maximum_iterations = 0;
+    const auto at = solve_nonlinear_program(mixed, point, o);
+    check(at.complete() && at.iterations == 0 && at.function_evaluations == 1 &&
+              (at.variable_multipliers - (Vector(5) << 2., -2., 4., 0., 0.).finished()).norm() == 0. &&
+              at.stationarity_residual == 0. && at.feasibility_residual == 0. &&
+              at.complementarity_residual == 0.,
+          "Lower, upper, fixed, interior and unbounded coordinates use their exact box KKT cone");
+    Vector nonstationary = point;
+    nonstationary(3) = 0.25;
+    const auto fail = solve_nonlinear_program(mixed, nonstationary, o);
+    check(fail.status == NumericalStatus::max_iterations && !fail.complete() &&
+              fail.iterations == 0 && fail.function_evaluations == 1 &&
+              fail.stationarity_residual > o.optimality_tolerance,
+          "Free nonstationary components prevent a mixed-bound KKT certificate");
+    mixed.constraints = [](const Vector& x) -> ValueJacobian {
+        Matrix jacobian = Matrix::Zero(1, 5);
+        jacobian(0, 4) = 1.;
+        return {Vector::Constant(1, x(4)), std::move(jacobian)};
+    };
+    mixed.lower_constraints = mixed.upper_constraints = Vector::Zero(1);
+    const auto constrained = solve_nonlinear_program(mixed, point, o);
+    check(constrained.status == NumericalStatus::max_iterations && !constrained.complete() &&
+              constrained.feasibility_residual == 4. && constrained.iterations == 0 &&
+              constrained.function_evaluations == 1,
+          "A nonlinear constraint row retains the original constrained diagnostics");
+}
+
 void box_quadratic_matches_enumerated_kkt_reference() {
     Matrix hessian(3, 3);
     hessian << 4.0, 1.0, -0.5, 1.0, 2.0, 0.4, -0.5, 0.4, 3.0;
@@ -504,6 +650,7 @@ void dense_box_free_coordinates() {
 int main() try {
     nonlinear_equality();
     nonlinear_inequality();
+    nonfinite_stationarity_cannot_certify_convergence();
     mixed_active_and_unbounded_rows();
     exact_qp_fallback_preserves_short_budget();
     direct_equality_qp_with_fixing();
@@ -511,6 +658,7 @@ int main() try {
     elastic_step_after_inconsistent_linearization();
     ill_scaled_unconstrained_quadratic();
     coupled_box_constrained_quadratic();
+    accepted_box_point_uses_actual_gradient_at_iteration_limit();
     box_quadratic_matches_enumerated_kkt_reference();
     badly_scaled_box_quadratic();
     ill_conditioned_unconstrained_quadratic();

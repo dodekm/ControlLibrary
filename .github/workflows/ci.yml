@@ -84,10 +84,10 @@ jobs:
           fi
           cmake "${args[@]}"
       - name: Build
-        run: cmake --build build --config ${{ matrix.configuration }} --parallel
+        run: cmake --build build --config ${{ matrix.configuration }} --parallel 2
       - name: Test
         run: ctest --test-dir build -C ${{ matrix.configuration }} --output-on-failure --no-tests=error
-      - name: Verify the relocated installation
+      - name: Verify all relocated examples and API consumers
         if: matrix.configuration == 'Release'
         shell: bash
         run: |
@@ -97,21 +97,11 @@ jobs:
           mv "$initial_prefix" "$relocated_prefix"
           test ! -e "$initial_prefix"
 
-          mkdir -p "$RUNNER_TEMP/consumer"
-          cat > "$RUNNER_TEMP/consumer/CMakeLists.txt" <<'EOF'
-          cmake_minimum_required(VERSION 3.20)
-          project(ControlLibraryConsumer LANGUAGES CXX)
-          find_package(ControlLibrary CONFIG REQUIRED)
-          enable_testing()
-          foreach(example IN ITEMS pendulum identification inverse_kinematics nonlinear_trajectory robot_drive thermal_identification joint_nonlinear_mpc explicit_and_tube_mpc thermal_experiment thermal_reduction_smoothing)
-              add_executable(consumer_${example} "${ControlLibrary_EXAMPLE_DIR}/${example}.cpp")
-              target_link_libraries(consumer_${example} PRIVATE ControlLibrary::ControlLibrary)
-              add_test(NAME installed_${example} COMMAND consumer_${example})
-          endforeach()
-          EOF
-
-          args=(-S "$RUNNER_TEMP/consumer" -B "$RUNNER_TEMP/consumer-build"
-                "-DCMAKE_PREFIX_PATH=$relocated_prefix" "-DEigen3_DIR=$CONTROL_LIBRARY_EIGEN_DIR" -DCMAKE_BUILD_TYPE=Release)
+          # Reuse the repository's canonical external API consumers, plus
+          # the entire installed example inventory, rather than a legacy list.
+          args=(-S cmake/tests/consumer -B "$RUNNER_TEMP/consumer-build"
+                "-DCMAKE_PREFIX_PATH=$relocated_prefix" "-DEigen3_DIR=$CONTROL_LIBRARY_EIGEN_DIR"
+                -DCMAKE_BUILD_TYPE=Release -DCONTROLLIBRARY_VERIFY_ALL_INSTALLED_EXAMPLES=ON)
           if [[ "$COMPILER_FAMILY" == clang ]]; then
             args+=(-DCMAKE_CXX_COMPILER=clang++)
           fi
@@ -119,7 +109,7 @@ jobs:
             args+=(-A x64)
           fi
           cmake "${args[@]}"
-          cmake --build "$RUNNER_TEMP/consumer-build" --config Release --parallel
+          cmake --build "$RUNNER_TEMP/consumer-build" --config Release --parallel 2
           ctest --test-dir "$RUNNER_TEMP/consumer-build" -C Release --output-on-failure --no-tests=error
       - name: Package source and binary
         if: matrix.configuration == 'Release'

@@ -26,7 +26,8 @@ class UnscentedKalmanFilter {
     /// @brief Initialize the nonlinear filter.
     /// @param system Discrete nonlinear state transition and output model.
     /// @param process_covariance Symmetric positive semidefinite covariance per transition.
-    /// @param measurement_covariance Symmetric positive definite covariance per measurement.
+    /// @param measurement_covariance Symmetric positive semidefinite covariance per measurement;
+    /// the innovation covariance must be positive definite during correction.
     /// @param initial_state Initial state estimate.
     /// @param initial_covariance Symmetric positive semidefinite state error covariance.
     /// @param options Unscented transform parameters.
@@ -66,6 +67,9 @@ class UnscentedKalmanFilter {
     Matrix covariance_;
     double spread_;
     double covariance_adjustment_;
+    double centered_mean_scale_{0.0}; // Signed mean-direction root for negative adjustments.
+    double central_covariance_root_{0.0}; // Equal-outer-mean central covariance weight root.
+    bool zero_center_mean_{false};
 };
 
 } // namespace control_library

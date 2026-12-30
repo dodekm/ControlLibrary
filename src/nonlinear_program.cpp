@@ -1,5 +1,6 @@
 #include "nonlinear_program_internal.hpp"
 #include "nonlinear_program_profile.hpp"
+#include "quadratic_cost_accumulator.hpp"
 #include "shooting_qp.hpp"
 
 #include <Eigen/Cholesky>
@@ -174,6 +175,24 @@ Vector box_multipliers(const Vector& point, const Bounds& bounds, const Vector& 
     return dual;
 }
 
+// A pure box problem needs no QP multipliers to certify an already
+// stationary accepted point. At exactly active bounds, -gradient is the
+// prospective signed multiplier; every other component is free unless its
+// gradient already meets the requested absolute stationarity tolerance.
+// This no-allocation screen never moves a point or changes a search hint.
+bool box_stationary(const Vector& point, const Bounds& bounds, const Vector& gradient,
+                    double tolerance) {
+    for (Eigen::Index i = 0; i < point.size(); ++i) {
+        if (std::abs(gradient(i)) <= tolerance || bounds.lower(i) == bounds.upper(i) ||
+            (point(i) == bounds.lower(i) && gradient(i) >= 0.) ||
+            (point(i) == bounds.upper(i) && gradient(i) <= 0.)) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
 Vector lagrangian_gradient(const Evaluation& data, const Vector& dual) {
     if (data.sparse_jacobian) {
         return data.objective.gradient + data.sparse_jacobian->transpose() * dual;
@@ -181,17 +200,126 @@ Vector lagrangian_gradient(const Evaluation& data, const Vector& dual) {
     return data.objective.gradient + data.constraints.jacobian.transpose() * dual;
 }
 
-void update_diagnostics(NonlinearProgramResult& result, const Evaluation& data,
-                        const Bounds& variables, const Bounds& constraints) {
+double stationarity_norm(const Evaluation& data, const Vector& constraint_dual,
+                         const Vector& variable_dual, double tolerance, bool verify_success) {
+    Vector gradient = lagrangian_gradient(data, constraint_dual);
+    gradient += variable_dual;
+    const bool finite = gradient.allFinite();
+    std::vector<Eigen::Index> uncertain;
+    if (finite) {
+        const double norm = gradient.lpNorm<Eigen::Infinity>();
+        if (!verify_success || norm > tolerance) {
+            return norm;
+        }
+
+        // A finite reduction can also hide stationarity errors when large
+        // terms cancel (for example a sparse multiply accumulating into g).
+        // Screen prospective convergence against a conservative local
+        // floating-point error bound. Most coordinates need no exact recovery.
+        const Vector absolute_dual = constraint_dual.cwiseAbs();
+        Vector magnitude = data.objective.gradient.cwiseAbs() + variable_dual.cwiseAbs();
+        Vector terms;
+        if (data.sparse_jacobian) {
+            terms = Vector::Constant(gradient.size(), 4.);
+            for (Eigen::Index row = 0; row < data.sparse_jacobian->outerSize(); ++row) {
+                if (absolute_dual(row) != 0.) {
+                    for (detail::SparseConstraintJacobian::InnerIterator entry(*data.sparse_jacobian, row);
+                         entry; ++entry) {
+                        magnitude(entry.col()) += std::abs(entry.value()) * absolute_dual(row);
+                        terms(entry.col()) += 1.;
+                    }
+                }
+            }
+        } else if (constraint_dual.size() != 0) {
+            magnitude.noalias() += data.constraints.jacobian.cwiseAbs().transpose() * absolute_dual;
+        }
+        constexpr double epsilon = std::numeric_limits<double>::epsilon();
+        constexpr double smallest = std::numeric_limits<double>::denorm_min();
+        for (Eigen::Index j = 0; j < gradient.size(); ++j) {
+            const double operations = terms.size() ? terms(j)
+                                                    : static_cast<double>(constraint_dual.size()) + 4.;
+            // Allow both multiplication and summation roundoff, including
+            // the nonnegative magnitude reduction and subnormal products.
+            const double bound = 16. * operations * epsilon * magnitude(j) +
+                                 16. * operations * smallest;
+            if (!(operations * epsilon < .125) || !std::isfinite(bound) ||
+                std::nextafter(std::abs(gradient(j)) + bound, infinity) > tolerance) {
+                uncertain.push_back(j);
+            }
+        }
+        if (uncertain.empty()) {
+            return norm;
+        }
+    }
+
+    // Opposite Jacobian-multiplier products may individually overflow even
+    // though their signed sum is representable. Never pass a NaN to maxCoeff
+    // (the reduction may ignore it). Recover uncertain components with the
+    // existing exact binary accumulator, including both other gradient terms.
+    using Sum = detail::QuadraticCostAccumulator;
+    using SparseColumns = Eigen::SparseMatrix<double, Eigen::ColMajor, Eigen::Index>;
+    std::optional<SparseColumns> columns;
+    if (data.sparse_jacobian) {
+        columns.emplace(*data.sparse_jacobian);
+    }
+    const auto recover = [&](Eigen::Index j) {
+        Sum sum;
+        const auto add = [&](double value, double multiplier) {
+            if (value != 0. && multiplier != 0.) {
+                sum.add(Sum::split(value), Sum::split(multiplier), 1., false);
+            }
+        };
+        add(data.objective.gradient(j), 1.);
+        add(variable_dual(j), 1.);
+        if (columns) {
+            for (SparseColumns::InnerIterator entry(*columns, j); entry; ++entry) {
+                add(entry.value(), constraint_dual(entry.row()));
+            }
+        } else {
+            for (Eigen::Index i = 0; i < constraint_dual.size(); ++i) {
+                add(data.constraints.jacobian(i, j), constraint_dual(i));
+            }
+        }
+        gradient(j) = sum.finish();
+        return std::isfinite(gradient(j));
+    };
+    if (finite) {
+        for (Eigen::Index j : uncertain) {
+            if (!recover(j)) {
+                return infinity;
+            }
+        }
+    } else {
+        for (Eigen::Index j = 0; j < gradient.size(); ++j) {
+            if (!recover(j)) {
+                return infinity;
+            }
+        }
+    }
+    return gradient.lpNorm<Eigen::Infinity>();
+}
+
+bool update_diagnostics(NonlinearProgramResult& result, const Evaluation& data,
+                        const Bounds& variables, const Bounds& constraints,
+                        const NonlinearProgramOptions& options) {
     result.objective = data.objective.value;
     result.feasibility_residual = std::max(violation(data.constraints.value, constraints),
                                            violation(result.solution, variables));
-    result.stationarity_residual =
-        (lagrangian_gradient(data, result.constraint_multipliers) + result.variable_multipliers)
-            .lpNorm<Eigen::Infinity>();
+    if (!result.constraint_multipliers.allFinite() || !result.variable_multipliers.allFinite()) {
+        result.stationarity_residual = result.complementarity_residual = infinity;
+        return false;
+    }
     result.complementarity_residual = std::max(
         complementarity(data.constraints.value, constraints, result.constraint_multipliers),
         complementarity(result.solution, variables, result.variable_multipliers));
+    const bool verify_success = result.feasibility_residual <= options.feasibility_tolerance &&
+                                result.complementarity_residual <= options.optimality_tolerance;
+    result.stationarity_residual =
+        stationarity_norm(data, result.constraint_multipliers, result.variable_multipliers,
+                          options.optimality_tolerance, verify_success);
+    return std::isfinite(result.feasibility_residual) &&
+           std::isfinite(result.stationarity_residual) &&
+           std::isfinite(result.complementarity_residual);
 }
 
 enum class Side { lower, upper };
@@ -1257,13 +1385,44 @@ NonlinearProgramResult detail::solve_nonlinear_program_with_hint(
     double penalty = options.initial_penalty;
     bool retry_dense_shooting_step = false;
 
+    const auto check_diagnostics = [&] {
+        if (update_diagnostics(result, current, variables, constraints, options)) {
+            return true;
+        }
+        result.status = NumericalStatus::numerical_failure;
+        result.message = "Unrepresentable SQP optimality diagnostic";
+        return false;
+    };
+
+    const auto diagnostics_met = [&] {
+        return result.feasibility_residual <= options.feasibility_tolerance &&
+               result.stationarity_residual <= options.optimality_tolerance &&
+               result.complementarity_residual <= options.optimality_tolerance;
+    };
     for (;;) {
-        update_diagnostics(result, current, variables, constraints);
-        if (result.feasibility_residual <= options.feasibility_tolerance &&
-            result.stationarity_residual <= options.optimality_tolerance &&
-            result.complementarity_residual <= options.optimality_tolerance) {
+        if (!check_diagnostics()) {
+            return result;
+        }
+        if (diagnostics_met()) {
             result.status = NumericalStatus::success;
             return result;
+        }
+        // Initial multipliers may be zero, and an accepted QP step carries
+        // multipliers for its quadratic model rather than the true gradient
+        // at the new point. Certify the retained box point before spending
+        // another iteration, including after the final allowed update.
+        if (m == 0 && bounded_variables &&
+            box_stationary(result.solution, variables, current.objective.gradient,
+                           options.optimality_tolerance)) {
+            result.variable_multipliers =
+                box_multipliers(result.solution, variables, current.objective.gradient);
+            if (!check_diagnostics()) {
+                return result;
+            }
+            if (diagnostics_met()) {
+                result.status = NumericalStatus::success;
+                return result;
+            }
         }
         if (result.iterations >= options.maximum_iterations) {
             result.status = NumericalStatus::max_iterations;
@@ -1354,7 +1513,9 @@ NonlinearProgramResult detail::solve_nonlinear_program_with_hint(
         }
         result.variable_multipliers = direction.variable_dual;
         result.constraint_multipliers = direction.constraint_dual;
-        update_diagnostics(result, current, variables, constraints);
+        if (!check_diagnostics()) {
+            return result;
+        }
         if (result.feasibility_residual <= options.feasibility_tolerance &&
             result.stationarity_residual <= options.optimality_tolerance &&
             result.complementarity_residual <= options.optimality_tolerance) {

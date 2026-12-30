@@ -120,7 +120,11 @@ DirectShootingEvaluation evaluate_direct_shooting(const DirectShootingProblem& p
 /// @brief Find a locally stationary control sequence within finite input limits.
 /// @details Uses projected gradients with monotone backtracking and a safeguarded spectral trial
 /// step from accepted iterates. Returned nonfinite costs or correctly sized states can be retried
-/// at a shorter step. The caller should only apply commands exposed on successful termination.
+/// at a shorter step. A cost-decreasing trial with a correctly shaped nonfinite
+/// derivative, typed NonfiniteEvaluation or domain_error from its adjoint, or
+/// unrepresentable adjoint gradient is also retried. Malformed derivatives and
+/// unexpected exceptions terminate without committing that trial.
+/// The caller should only apply commands exposed on successful termination.
 /// @param problem Finite-horizon model, initial state and derivatives, and finite ordered input
 /// bounds.
 /// @param initial_controls Finite initial matrix with one column per interval, projected onto the

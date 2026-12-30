@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace control_library {
 namespace {
@@ -250,6 +251,146 @@ void set_h2_output_seed(FeedbackVariables& initial, Eigen::Index start, const Ma
     }
 }
 
+// The physical feedback product can hide an unstable mode when a rounded
+// B*K cancels A. The SDP's transformed feasibility cannot certify a
+// different, rounded physical realization. Resolve severely cancelled
+// entries in the represented original coordinates before issuing a bound.
+using FeedbackSum = detail::QuadraticCostAccumulator;
+void feedback_add(FeedbackSum& sum, double a, double b = 1.0, double weight = 1.0) {
+    if (a != 0.0 && b != 0.0)
+        sum.add(FeedbackSum::split(a), FeedbackSum::split(b), weight, false);
+}
+
+bool exact_feedback_entry(const Matrix& direct, const Matrix& input, const Matrix& gain,
+                          Eigen::Index i, Eigen::Index j, double& value) {
+    FeedbackSum sum;
+    feedback_add(sum, direct(i,j));
+    for (Eigen::Index k = 0; k < input.cols(); ++k)
+        feedback_add(sum, input(i,k), gain(k,j), -1.0);
+    FeedbackSum residual = sum;
+    value = sum.finish();
+    if (!std::isfinite(value)) return false;
+    feedback_add(residual, -value);
+    return residual.finish_scaled().fraction == 0.0;
+}
+
+enum class FeedbackCheck { ordinary, corrected, unresolved };
+FeedbackCheck checked_feedback(const Matrix& direct, const Matrix& input, const Matrix& gain,
+                               Matrix& closed) {
+    closed = direct - input * gain;
+    if (!input.allFinite() || !gain.allFinite() || !direct.allFinite())
+        return FeedbackCheck::unresolved;
+    const double b_max = input.cwiseAbs().maxCoeff(), k_max = gain.cwiseAbs().maxCoeff();
+    if (b_max == 0.0 || k_max == 0.0) return FeedbackCheck::ordinary;
+    constexpr double cancellation = 0x1p-16;
+    const double cutoff = (b_max * k_max) * double(input.cols()) * cancellation;
+    const bool normal_cutoff = std::isnormal(cutoff);
+    if (normal_cutoff && closed.cwiseAbs().minCoeff() > cutoff && closed.allFinite())
+        return FeedbackCheck::ordinary;
+    bool corrected = false;
+    std::vector<Eigen::Index> support;
+    support.reserve(static_cast<std::size_t>(input.cols()));
+    for (Eigen::Index i = 0; i < closed.rows(); ++i) {
+        bool have_support = false;
+        for (Eigen::Index j = 0; j < closed.cols(); ++j) {
+            const double magnitude = std::abs(closed(i,j));
+            if (std::isfinite(magnitude) && normal_cutoff && magnitude > cutoff) continue;
+            if (!have_support) {
+                support.clear();
+                for (Eigen::Index k = 0; k < input.cols(); ++k)
+                    if (input(i,k) != 0.0) support.push_back(k);
+                have_support = true;
+            }
+            double local = 0.0;
+            bool active = false;
+            for (Eigen::Index k : support) if (gain(k,j) != 0.0) {
+                active = true;
+                local += std::abs(input(i,k)) * std::abs(gain(k,j));
+            }
+            const bool risky = !std::isfinite(magnitude) ||
+                (active && (!std::isfinite(local) || magnitude <= local * cancellation ||
+                            (local < std::numeric_limits<double>::min() &&
+                             magnitude < std::numeric_limits<double>::min())));
+            if (!risky) continue;
+            double exact = 0.0;
+            if (!exact_feedback_entry(direct,input,gain,i,j,exact))
+                return FeedbackCheck::unresolved;
+            corrected |= exact != closed(i,j);
+            closed(i,j) = exact;
+        }
+    }
+    if (!corrected) return FeedbackCheck::ordinary;
+    // A changed physical feedback matrix must be representable in its
+    // entirety; do not combine corrected entries with unknown exact tails.
+    for (Eigen::Index j = 0; j < closed.cols(); ++j)
+        for (Eigen::Index i = 0; i < closed.rows(); ++i)
+            if (!exact_feedback_entry(direct,input,gain,i,j,closed(i,j)))
+                return FeedbackCheck::unresolved;
+    return FeedbackCheck::corrected;
+}
+
+bool exact_inverse(const Matrix& storage, const Matrix& inverse) {
+    if (storage != storage.transpose() || inverse != inverse.transpose()) return false;
+    for (Eigen::Index j = 0; j < storage.cols(); ++j)
+        for (Eigen::Index i = 0; i < storage.rows(); ++i) {
+            FeedbackSum residual;
+            for (Eigen::Index k = 0; k < storage.cols(); ++k)
+                feedback_add(residual,storage(i,k),inverse(k,j));
+            if (i == j) feedback_add(residual,-1.0);
+            if (residual.finish_scaled().fraction != 0.0) return false;
+        }
+    return true;
+}
+
+// The analytically corrected path evaluates the symmetric physical rate
+// and noise/output Gram entries with one rounding after signed summation.
+// For H2 (gramian=true), dynamics is square and the rate is Acl*X;
+// otherwise the rate has P*[Acl, Bw] in its state rows.
+bool exact_continuous_dissipation(const Matrix& dynamics, const Matrix& storage,
+                                  const Matrix& output, bool gramian,
+                                  Matrix& rate, Matrix& cost) {
+    const Eigen::Index n = storage.rows(), d = dynamics.cols();
+    if (storage != storage.transpose() || !storage.allFinite() ||
+        !dynamics.allFinite() || !output.allFinite()) return false;
+    rate.resize(d,d); cost.resize(d,d);
+    for (Eigen::Index j = 0; j < d; ++j)
+        for (Eigen::Index i = 0; i <= j; ++i) {
+            FeedbackSum r, c;
+            if (gramian) {
+                for (Eigen::Index k = 0; k < n; ++k) {
+                    feedback_add(r,dynamics(i,k),storage(k,j));
+                    feedback_add(r,dynamics(j,k),storage(k,i));
+                }
+                for (Eigen::Index k = 0; k < output.cols(); ++k)
+                    feedback_add(c,output(i,k),output(j,k));
+            } else {
+                for (Eigen::Index k = 0; k < n; ++k) {
+                    if (i < n) feedback_add(r,storage(i,k),dynamics(k,j));
+                    if (j < n) feedback_add(r,storage(j,k),dynamics(k,i));
+                }
+                for (Eigen::Index k = 0; k < output.rows(); ++k)
+                    feedback_add(c,output(k,i),output(k,j));
+            }
+            // Normal entries have the usual one-rounding error. At the
+            // subnormal boundary refuse a nonrepresentable rate or energy
+            // instead of treating a rounded zero as an exact constraint.
+            FeedbackSum r_residual = r, c_residual = c;
+            const double a = r.finish(), b = c.finish();
+            if (!std::isfinite(a) || !std::isfinite(b)) return false;
+            if (std::abs(a) < std::numeric_limits<double>::min()) {
+                feedback_add(r_residual,-a);
+                if (r_residual.finish_scaled().fraction != 0.0) return false;
+            }
+            if (std::abs(b) < std::numeric_limits<double>::min()) {
+                feedback_add(c_residual,-b);
+                if (c_residual.finish_scaled().fraction != 0.0) return false;
+            }
+            rate(i,j)=rate(j,i)=a;
+            cost(i,j)=cost(j,i)=b;
+        }
+    return true;
+}
+
 bool verify_dissipation(StateFeedbackDesignResult& result, const Matrix& stored, const Matrix& next,
                         const Matrix& cost) {
     const double scale = std::max(
@@ -411,6 +552,16 @@ std::optional<StateFeedbackDesignResult> exact_cancellation_design(
         return std::nullopt;
     }
 
+    // The gain is fixed by exact output cancellation. Check each physical
+    // closure once, independently of the subsequent storage scale search.
+    std::vector<Matrix> loops(vertices.size());
+    std::vector<bool> corrected(vertices.size());
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const auto check = checked_feedback(vertices[i].A,vertices[i].B_control,gain,loops[i]);
+        if (check == FeedbackCheck::unresolved) return std::nullopt;
+        corrected[i] = check == FeedbackCheck::corrected;
+    }
+
     double lower = 0.0, bound = 0.0, verified_bound = 0.0, gap = 0.0;
     if (!h2) {
         using Accumulator = detail::QuadraticCostAccumulator;
@@ -458,26 +609,42 @@ std::optional<StateFeedbackDesignResult> exact_cancellation_design(
                 if (!gramian.allFinite()) {
                     continue;
                 }
-                for (const auto& vertex : vertices) {
-                    const Matrix loop = vertex.A - vertex.B_control * gain;
-                    const Matrix rate = loop * gramian;
-                    const Matrix noise = vertex.B_disturbance * vertex.B_disturbance.transpose();
-                    result.certified &= verify_dissipation(result, Matrix::Zero(n, n),
-                                                          rate + rate.transpose(), noise);
+                for (std::size_t i = 0; i < vertices.size(); ++i) {
+                    const auto& vertex = vertices[i];
+                    if (corrected[i]) {
+                        Matrix rate, noise;
+                        result.certified &= exact_inverse(result.storage,gramian) &&
+                            exact_continuous_dissipation(loops[i],gramian,vertex.B_disturbance,
+                                                          true,rate,noise) &&
+                            verify_dissipation(result,Matrix::Zero(n,n),rate,noise);
+                    } else {
+                        const Matrix rate = loops[i] * gramian;
+                        const Matrix noise = vertex.B_disturbance * vertex.B_disturbance.transpose();
+                        result.certified &= verify_dissipation(result, Matrix::Zero(n, n),
+                                                              rate + rate.transpose(), noise);
+                    }
                 }
             } else {
                 Matrix supply = Matrix::Zero(n + w, n + w);
                 supply.diagonal().tail(w).setConstant(verified_bound);
-                for (const auto& vertex : vertices) {
+                for (std::size_t i = 0; i < vertices.size(); ++i) {
+                    const auto& vertex = vertices[i];
                     Matrix loop(n, n + w);
-                    loop << vertex.A - vertex.B_control * gain, vertex.B_disturbance;
-                    Matrix derivative = Matrix::Zero(n + w, n + w);
-                    derivative.topRows(n).noalias() = result.storage * loop;
+                    loop << loops[i], vertex.B_disturbance;
                     Matrix output = Matrix::Zero(z, n + w);
                     output.rightCols(w) = vertex.D_disturbance;
-                    const Matrix cost = output.transpose() * output;
-                    result.certified &= verify_dissipation(result, supply,
-                                                          derivative + derivative.transpose(), cost);
+                    if (corrected[i]) {
+                        Matrix rate, cost;
+                        result.certified &= exact_continuous_dissipation(loop,result.storage,output,
+                                                                         false,rate,cost) &&
+                            verify_dissipation(result,supply,rate,cost);
+                    } else {
+                        Matrix derivative = Matrix::Zero(n + w, n + w);
+                        derivative.topRows(n).noalias() = result.storage * loop;
+                        const Matrix cost = output.transpose() * output;
+                        result.certified &= verify_dissipation(result, supply,
+                                                              derivative + derivative.transpose(), cost);
+                    }
                 }
             }
             if (result.certified) {
@@ -645,7 +812,11 @@ StateFeedbackDesignResult design_lq(const RobustLqProblem& problem,
         const Matrix cost =
             problem.state_cost + result.gain.transpose() * problem.input_cost * result.gain;
         for (const auto& vertex : problem.vertices) {
-            const Matrix loop = vertex.A - vertex.B * result.gain;
+            Matrix loop;
+            if (checked_feedback(vertex.A,vertex.B,result.gain,loop) != FeedbackCheck::ordinary) {
+                result.certified = false;
+                break;
+            }
             if (continuous) {
                 const Matrix derivative = result.storage * loop;
                 result.certified &= verify_dissipation(result, Matrix::Zero(n, n),
@@ -727,10 +898,15 @@ StateFeedbackDesignResult design_h_infinity(
         }
         limit.diagonal().tail(w).setConstant(result.performance_bound * result.performance_bound);
         for (const auto& vertex : vertices) {
+            Matrix closed, output;
+            if (checked_feedback(vertex.A,vertex.B_control,result.gain,closed) != FeedbackCheck::ordinary ||
+                checked_feedback(vertex.C_performance,vertex.D_control,result.gain,output) != FeedbackCheck::ordinary) {
+                result.certified = false;
+                break;
+            }
             Matrix loop(n, n + w), performance(z, n + w);
-            loop << vertex.A - vertex.B_control * result.gain, vertex.B_disturbance;
-            performance << vertex.C_performance - vertex.D_control * result.gain,
-                vertex.D_disturbance;
+            loop << closed, vertex.B_disturbance;
+            performance << output, vertex.D_disturbance;
             const Matrix cost = performance.transpose() * performance;
             if (continuous) {
                 Matrix derivative = Matrix::Zero(n + w, n + w);
@@ -800,8 +976,12 @@ StateFeedbackDesignResult design_continuous_h2(
     result.certified = X.allFinite();
     const Matrix zero = Matrix::Zero(n, n);
     for (const auto& vertex : vertices) {
-        const Matrix loop = vertex.A - vertex.B_control * result.gain;
-        const Matrix output = vertex.C_performance - vertex.D_control * result.gain;
+        Matrix loop, output;
+        if (checked_feedback(vertex.A,vertex.B_control,result.gain,loop) != FeedbackCheck::ordinary ||
+            checked_feedback(vertex.C_performance,vertex.D_control,result.gain,output) != FeedbackCheck::ordinary) {
+            result.certified = false;
+            break;
+        }
         const Matrix rate = loop * X;
         const Matrix disturbance = vertex.B_disturbance * vertex.B_disturbance.transpose();
         result.certified &= verify_dissipation(result, zero, rate + rate.transpose(), disturbance);
@@ -816,7 +996,11 @@ StateFeedbackDesignResult design_continuous_h2(
 bool mixed_certificate(StateFeedbackDesignResult& result, const MixedH2HInfinityVertex& vertex,
                        const Matrix& gramian, double bound, int output_exponent) {
     const Eigen::Index n = vertex.A.rows(), w = vertex.h_infinity.B_disturbance.cols();
-    const Matrix closed_loop = vertex.A - vertex.B_control * result.gain;
+    Matrix closed_loop, physical_h2, physical_hinf;
+    if (checked_feedback(vertex.A,vertex.B_control,result.gain,closed_loop) != FeedbackCheck::ordinary ||
+        checked_feedback(vertex.h2.C_performance,vertex.h2.D_control,result.gain,physical_h2) != FeedbackCheck::ordinary ||
+        checked_feedback(vertex.h_infinity.C_performance,vertex.h_infinity.D_control,result.gain,physical_hinf) != FeedbackCheck::ordinary)
+        return false;
     const Matrix gramian_rate = closed_loop * gramian;
     const Matrix covariance = vertex.h2.B_disturbance * vertex.h2.B_disturbance.transpose();
     if (!verify_dissipation(result, Matrix::Zero(n, n), gramian_rate + gramian_rate.transpose(),
@@ -836,8 +1020,7 @@ bool mixed_certificate(StateFeedbackDesignResult& result, const MixedH2HInfinity
     const auto normalize_hinf = [bound](double value) { return value / bound; };
     Matrix dynamics(n, n + w), performance(vertex.h_infinity.C_performance.rows(), n + w);
     dynamics << closed_loop, vertex.h_infinity.B_disturbance.unaryExpr(normalize_hinf);
-    performance << vertex.h_infinity.C_performance - vertex.h_infinity.D_control * result.gain,
-        vertex.h_infinity.D_disturbance.unaryExpr(normalize_hinf);
+    performance << physical_hinf, vertex.h_infinity.D_disturbance.unaryExpr(normalize_hinf);
     Matrix supply = Matrix::Zero(n + w, n + w);
     supply.diagonal().tail(w).setOnes();
     Matrix storage_rate = Matrix::Zero(n + w, n + w);

@@ -82,7 +82,9 @@ struct StateFeedbackDesignResult {
     /// @brief Minimum slack eigenvalue across the transformed and checked physical inequalities.
     double minimum_certificate_eigenvalue{0.};
     /// @brief True if the transformed constraints and recovered physical dissipation inequalities
-    /// passed numerical checks.
+    /// passed numerical checks. Unresolved severe cancellation in a physical feedback
+    /// matrix (or a corrected realization not verified by the selected certificate path)
+    /// leaves this flag false independently of the optimizer termination status.
     bool certified{false};
     /// @brief Termination and diagnostics from the SDP solver when it ran.
     /// An analytic certificate leaves the decision empty and explains why no SDP ran.

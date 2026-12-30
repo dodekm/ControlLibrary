@@ -172,6 +172,11 @@ struct ODEIntegrationResult {
 Vector rk4_step(const NonlinearContinuousSystem& system, const Vector& state, const Vector& input,
                 double time_step);
 /** @brief Integrate with fixed RK4 steps and clip the last step to the endpoint.
+ *  @details The fixed grid is counted against the represented interval magnitude
+ *  `abs(final_time-initial_time)`, without accumulating rounded clock steps.
+ *  A positive trailing represented interval is integrated even when the rounded
+ *  elapsed clock would already equal the endpoint. Excess grid counts fail
+ *  before invoking the plant callback.
  *  @param system Autonomous plant.
  *  @param initial_state State at initial_time.
  *  @param input Input held over the interval.
@@ -208,8 +213,10 @@ DiscreteStateSpace discretize_zoh(const ContinuousStateSpace& model, double samp
  *  @param model Discrete linear model.
  *  @param state State at the current sample.
  *  @param input Input used for the transition.
- *  @return State at the next sample.
- *  @throws std::invalid_argument If the model or any vector is invalid.
+ *  @return State at the next sample. Nonfinite ordinary rows are retried
+ *          using exact signed products of the represented coefficients.
+ *  @throws std::invalid_argument If the model or any vector is invalid,
+ *          or a final state coordinate remains unrepresentable.
  */
 Vector step(const DiscreteStateSpace& model, const Vector& state, const Vector& input);
 

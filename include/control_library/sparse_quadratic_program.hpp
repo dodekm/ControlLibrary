@@ -14,6 +14,8 @@ namespace control_library {
 /// @brief Solve sparse QPs with a fixed positive-definite Hessian and fixed constraint matrix.
 /// @details Minimize \f$\tfrac12 x^T P x+q^T x\f$ subject to \f$\ell\le Ax\le u\f$.
 /// Copies share immutable problem matrices, scaling, and factorization.
+/// With zero constraint rows, solves reuse the unregularized Hessian factor; the direct
+/// candidate must pass the same original-coordinate residual checks before acceptance.
 /// @ingroup cl_optimization
 class PreparedSparseQuadraticProgram {
   public:

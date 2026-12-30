@@ -76,7 +76,9 @@ struct SemidefiniteProgramResult {
 
 /// @brief Minimize a linear objective with dense log-determinant path following.
 /// @details The method requires a strictly feasible start and a numerically nonsingular barrier
-/// Hessian. It provides no phase-I procedure, dual matrices, or general infeasibility certificate.
+/// Hessian. Severely cancelling affine cells are replayed from exact represented binary
+/// products before the initial/interior/final checks. An out-of-range or nonrepresentable subnormal replay is unresolved.
+/// This method provides no phase-I procedure, dual matrices, or general infeasibility certificate.
 /// @param problem Objective coefficients and affine matrix blocks.
 /// @param strict_initial Finite decision vector making every block positive definite.
 /// @param options Barrier, centering, and iteration settings.

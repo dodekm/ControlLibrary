@@ -59,6 +59,8 @@ struct RobustLeastSquaresResult {
 /// The local covariance uses the weighted Jacobian under a Gaussian approximation.
 /// For Huber loss it has no sandwich correction. Inspect rank and standard errors
 /// separately from convergence. Uncertainty diagnostics can be absent on early failure.
+/// A trial residual reporting NonfiniteEvaluation is rejected like a nonfinite
+/// returned residual. Initial and accepted-point derivative exceptions propagate.
 /// @param problem Residual callback and optional analytical Jacobian in physical coordinates.
 /// @param initial Starting point in physical coordinates.
 /// @param options Solver options, whitening, loss, scaling and uncertainty settings.

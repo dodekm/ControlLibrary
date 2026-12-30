@@ -59,6 +59,9 @@ class RecursiveLeastSquares {
     /// @param regressor Finite vector in the current parameter coordinates.
     /// @param observation Finite scalar observation.
     /// @return Update status. Numerical failure preserves the previous estimate and covariance.
+    /// An unscaled coupled innovation or parameter at risk of cancellation or range loss
+    /// replays the represented-gain parameter update using original products.
+    /// A finite ordinary coupled two-coordinate result is checked for PSD; invalid rounding is replayed with the determinant form when certifiable, or fails transactionally. A zero-design two-coordinate discount is also checked.
     /// @throws std::invalid_argument On inconsistent dimensions or nonfinite observations or
     /// regressors.
     NumericalStatus update(const Vector& regressor, double observation);
@@ -124,6 +127,8 @@ struct NonlinearLeastSquaresResult {
 /// @return Local result at the last accepted parameters. Check status before using the result.
 /// @throws std::invalid_argument If the problem, options, or callback output dimensions are
 /// invalid.
+/// A trial residual reporting NonfiniteEvaluation is rejected like a nonfinite
+/// returned residual. Initial and accepted-point derivative exceptions propagate.
 /// @ingroup cl_optimization
 NonlinearLeastSquaresResult
 solve_nonlinear_least_squares(const LeastSquaresProblem& problem, const Vector& initial,
@@ -169,6 +174,8 @@ struct BoxQuadraticResult {
 
 /// @brief Prepared projected-gradient solver for a fixed positive-definite Hessian and box.
 /// @details The solver reuses a step size computed from the extreme Hessian eigenvalues.
+/// Exactly diagonal Hessians admit a separable minimization step, checked against
+/// the same projected-gradient criterion and iteration budget.
 /// @ingroup cl_optimization
 class BoxQuadraticSolver {
   public:

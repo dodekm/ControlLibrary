@@ -88,7 +88,9 @@ struct IterativeLqrResult {
     /// Gradient of the cost with respect to the control sequence, including its effect on the
     /// states.
     Matrix control_gradient;
-    /// Initial objective followed by each accepted lower objective.
+    /// Initial objective followed by each accepted lower objective, rounded to binary64.
+    /// Adjacent entries may be equal when an actual stage-wise decrease is smaller
+    /// than the resolution of the reported total.
     std::vector<double> objective_history;
     /// Convergence, budget exhaustion, stalling, or numerical failure.
     NumericalStatus status{NumericalStatus::numerical_failure};
@@ -113,6 +115,9 @@ struct IterativeLqrResult {
 /// rollouts.
 /// @details The solver uses local dynamics derivatives, cost Hessians, and a sufficient-decrease
 /// line search. It has no state or input constraints.
+/// A provisional rollout throwing NonfiniteEvaluation is rejected like a
+/// nonfinite returned value. Initial-rollout and other callback exception
+/// behavior is unchanged.
 /// @param problem Model, timing, initial state, and differentiable costs.
 /// @param initial_controls Initial input sequence with one column per interval. Empty selects zero
 /// inputs.

@@ -22,11 +22,17 @@ enum class ParticleResampling {
 struct ParticleFilterResult {
     /// @brief Weighted mean of the particles.
     Vector state;
-    /// @brief Weighted population covariance around the reported mean.
+    /// @brief Weighted population covariance about the weighted mean (before rounding the reported state).
+    /// Finite rare log masses are multiplied with centered state products before rounding,
+    /// so the moments need not be reconstructible from rounded linear display weights.
     Matrix covariance;
-    /// @brief Normalized weights used to calculate the reported moments.
+    /// @brief Normalized linear display weights.
+    /// A finite very small log weight may round to zero or a subnormal value
+    /// here but still contribute to the reported moments through its log mass.
     Vector weights;
-    /// @brief Reciprocal of the sum of squared normalized weights.
+    /// @brief Squared sum of displayed weights divided by their squared norm.
+    /// Equal finite log masses give the exact count of supported particles.
+    /// The diagnostic is bounded by the finite support despite weight rounding.
     double effective_sample_size{};
     /// @brief Outcome of the operation.
     NumericalStatus status{NumericalStatus::success};
@@ -44,6 +50,11 @@ struct ParticleFilterResult {
 /// @brief Bootstrap filter which propagates particles through a transition sampler and reweights them at the next node.
 /// The caller supplies the observation likelihood and owns the random engine.
 /// update() returns posterior moments before resampling. estimate() uses the currently stored set, which may have changed through resampling.
+/// Until resampling, finite relative log weights retain support even when displayed linear
+/// weights round to zero. Extreme shifted log scores also retain a compensated low part
+/// so later evidence can distinguish rare masses that share the same rounded high part.
+/// A negative-infinite likelihood instead removes support. A finite relative score whose
+/// high part cannot be represented fails the update without commit.
 class ParticleFilter {
   public:
     /// @brief Callback from a current state, held input and random engine to a sampled successor state.
@@ -94,7 +105,8 @@ class ParticleFilter {
     const Matrix& particles() const noexcept {
         return particles_;
     }
-    /// @brief Borrow the stored normalized weights until the next successful update.
+    /// @brief Borrow the stored normalized linear weights until the next successful update.
+    /// A zero may be either impossible support or a finite log weight rounded to zero.
     /// @return Reference to the stored normalized weights.
     const Vector& weights() const noexcept {
         return weights_;
@@ -112,6 +124,9 @@ class ParticleFilter {
 
     Matrix particles_;
     Vector weights_;
+    Vector relative_log_weights_; // High part, relative to the largest retained log weight.
+    Vector relative_log_tails_;   // Compensated low part for extreme scores, otherwise zero.
+    bool compensated_log_weights_{false};
     double resample_ess_fraction_;
     ParticleResampling resampling_;
 };

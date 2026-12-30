@@ -47,6 +47,10 @@ struct RtsResult {
 /// Use the prediction at nodes with missing measurements. Each forecast must be
 /// numerically positive definite. Singular forecasts or inconsistent filtered
 /// covariances return a numerical failure and an empty trajectory.
+/// For zero process noise and an exactly triangular transition, the coupled mean
+/// uses the deterministic affine inverse by substitution. For a finite dense gain,
+/// failed deterministic lag/covariance dots are retried with exact represented products;
+/// the original positive-semidefinite and finite-range checks still apply.
 /// @param filtered At least one successful filtered estimate, in forward time order.
 /// @param intervals Exactly one transition for each adjacent pair of filtered estimates.
 /// @return Smoothed estimates, lag-one cross-covariances and termination diagnostics.

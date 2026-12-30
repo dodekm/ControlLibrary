@@ -50,6 +50,8 @@ const auto first = plan.first_input();
 
 ## Backward and forward passes
 
+The finite-difference dynamics path reuses the validated next-state value from the nominal rollout. Asymmetric rounded probe distances use the same guarded three-point correction as the public timed-model Jacobian; no additional transition evaluation is needed, and supplied analytic or joint callbacks keep their existing precedence. The model parameters are prescribed over the horizon: numerical differentiation probes only state and input coordinates. For supplied analytic or custom joint derivatives, the full declared block shapes and finite model values remain mandatory, while only the state and input partials must be finite in this fixed-parameter optimization. The unused parameter partial can be undefined without invalidating the requested derivatives; public full Jacobian evaluation still requires every block to be finite.
+
 The solver linearizes the dynamics about the nominal trajectory and
 uses the cost Hessians to form an affine-quadratic perturbation problem.
 A backward Riccati pass computes a feedforward correction \(d_k\) and
@@ -67,6 +69,22 @@ satisfies the Armijo condition using the derivative of the feedback
 rollout at \(\alpha=0\). If the backward pass or line search fails,
 the next attempt increases \(\mu\). An accepted rollout reduces
 \(\mu\). [Tassa et al., 2012, §II.D–F and Eq. (12)](https://doi.org/10.1109/IROS.2012.6386025).
+
+The derivative of the feedback rollout is the sum of the signed stage
+products of each input gradient of the local value model and its
+feedforward direction. If a rounded stage product or the accumulated slope
+loses binary64 range, the solver repeats the same backward arithmetic
+without calling the model, cost, or Jacobian callbacks, and accumulates the
+represented signed products before rounding to a mantissa and exponent.
+The Armijo comparison then includes the scaled demand in the exact
+stage-wise objective difference, even when the demand itself exceeds
+binary64. A nonzero demand below the smallest positive callback difference
+still requires a strict actual decrease. Nonfinite proposed trajectories
+or unrepresentable total objectives remain rejected; a provisional stage cost,
+transition or terminal cost throwing the differentiation helper's typed
+`NonfiniteEvaluation` is rejected in the same way. Initial-rollout and other
+callback exception behavior is unchanged, as are the derivative policy,
+feedback, convergence test and iteration/backtracking budgets.
 
 ## Convergence and diagnostics
 

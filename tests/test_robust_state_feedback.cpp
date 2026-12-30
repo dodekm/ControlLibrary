@@ -4,6 +4,7 @@
 #include <Eigen/Eigenvalues>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 
 using namespace control_library;
@@ -539,6 +540,69 @@ void mixed_multiple_channels() {
           "Mixed MIMO matches two independent H2 channels under a loose H-infinity bound");
 }
 
+
+void verified_feedback_state_cancellation() {
+    SemidefiniteProgramOptions options;
+    options.max_newton_iterations=1;
+    options.max_outer_iterations=1;
+    // The limit is a solver budget only; the exact analytic path remains
+    // available. The perturbation is a genuine nonzero state disturbance.
+    for (bool wide : {false,true}) {
+        const double a=wide?0x1p60:1.;
+        const double b=wide?0x1p60+0x1p31:1.+0x1p-27;
+        const double k=wide?1.-0x1p-29:1.-0x1p-27;
+        const double delta=wide?1.:0x1p-56;
+        HInfinityVertex plant;
+        plant.A.resize(2,2);
+        plant.A << -delta,a,delta,-delta;
+        plant.B_control=Matrix::Zero(2,2);plant.B_control(0,0)=b;
+        plant.B_disturbance=Matrix::Zero(2,1);plant.B_disturbance(0,0)=delta/16.;
+        plant.C_performance=Matrix::Zero(2,2);plant.C_performance(0,1)=k;
+        plant.D_control=Matrix::Identity(2,2);plant.D_disturbance=Matrix::Zero(2,1);
+        // K=C exactly cancels the performance output but is not necessarily
+        // stabilizing. (H+u)(H-u)=H^2-u^2 gives true Acl(0,1)=4*delta.
+        // True poles +delta,-3*delta; ordinary multiplication rounds this
+        // entry to zero and makes the triangular realization look stable.
+        const auto h2_bad=design_continuous_h2_state_feedback({plant},options);
+        const auto hi_bad=design_continuous_h_infinity_state_feedback({plant},options);
+        for (const auto* result : {&h2_bad,&hi_bad}) {
+            check(!result->analytic_optimality,
+                  "An exact zero performance output cannot certify unstable internal feedback");
+            if (result->certified) {
+                // In this fixture, FMA independently reconstructs both
+                // nontrivial physical closed-loop entries of any solver gain.
+                const double x=std::fma(-b,result->gain(0,0),-delta);
+                const double y=std::fma(-b,result->gain(0,1),a);
+                check(x-delta<0. && -delta*x-delta*y>0.,
+                      "Any alternative certified returned gain must stabilize the physical plant");
+            }
+        }
+        // Keep the same cancellation, but move the diagonal to -4*delta.
+        // True poles -2*delta,-6*delta and strict identity-storage slack.
+        plant.A.diagonal().setConstant(-4.*delta);
+        const auto h2_good=design_continuous_h2_state_feedback({plant},options);
+        const auto hi_good=design_continuous_h_infinity_state_feedback({plant},options);
+        check(h2_good.complete()&&h2_good.analytic_optimality&&h2_good.performance_bound==0.&&
+              hi_good.complete()&&hi_good.analytic_optimality&&hi_good.performance_bound>0.,
+              "Exact represented stable feedback counterpart retains the analytic certificates");
+        for (const auto* result : {&h2_good,&hi_good})
+            check(result->gain==plant.C_performance&&result->minimum_certificate_eigenvalue>0.,
+                  "Stable exact output-cancelling gain and strict physical slack are retained");
+    }
+    // A truly unrepresentable nonzero closure must not be certified by the
+    // analytic shortcut as an exact zero, even when the remaining pole is stable.
+    HInfinityVertex underflow;
+    underflow.A=-Matrix::Identity(2,2);
+    underflow.B_control=Matrix::Zero(2,2);
+    underflow.B_control(0,0)=std::numeric_limits<double>::denorm_min();
+    underflow.B_disturbance=Matrix::Zero(2,1);
+    underflow.C_performance=Matrix::Zero(2,2);underflow.C_performance(0,1)=.5;
+    underflow.D_control=Matrix::Identity(2,2);underflow.D_disturbance=Matrix::Zero(2,1);
+    check(!design_continuous_h2_state_feedback({underflow},options).analytic_optimality&&
+          !design_continuous_h_infinity_state_feedback({underflow},options).analytic_optimality,
+          "Unrepresentable physical feedback -2^-1075 cannot authorize analytic zero cancellation");
+}
+
 } // namespace
 
 int main() {
@@ -552,6 +616,7 @@ int main() {
     automatic_certificate_initialization();
     continuous_h2();
     continuous_exact_performance_cancellation();
+    verified_feedback_state_cancellation();
     mixed_active_bound_and_scaling();
     mixed_automatic_and_failures();
     mixed_multiple_channels();

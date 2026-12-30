@@ -1,5 +1,9 @@
 #include <control_library/controllers.hpp>
 
+#include "controllability_internal.hpp"
+#include "pole_balancing.hpp"
+#include "quadratic_cost_accumulator.hpp"
+
 #include <Eigen/Eigenvalues>
 #include <Eigen/LU>
 #include <Eigen/SVD>
@@ -7,7 +11,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace control_library {
@@ -23,22 +29,58 @@ void validate_realization(const Matrix& A, const Matrix& B) {
     if (!A.allFinite() || !B.allFinite())
         throw std::invalid_argument("A and B must be finite");
 }
-Matrix controllability(const Matrix& A, const Matrix& B) {
-    const Eigen::Index n = A.rows();
-    Matrix result(n, n);
-    Vector block = B.col(0);
-    Vector next;
-    if (n > 1)
-        next.resize(n);
-    for (Eigen::Index j = 0; j < n; ++j) {
-        result.col(j) = block;
-        if (j + 1 < n) {
-            next.noalias() = A * block;
-            block.swap(next);
+// Form a real monic polynomial from exact conjugate pairs, not by cancelling
+// large imaginary parts of expanded complex coefficients. The legacy checks
+// below still govern approximate conjugacy; their tolerance is unchanged.
+std::optional<std::vector<double>> exact_real_characteristic(const ComplexVector& poles) {
+    struct Factor {
+        double linear, constant;
+        bool quadratic;
+    };
+    const Eigen::Index n = poles.size();
+    std::vector<Factor> factors;
+    factors.reserve(static_cast<std::size_t>(n));
+    std::vector<bool> used(static_cast<std::size_t>(n), false);
+    for (Eigen::Index i = 0; i < n; ++i) {
+        if (used[i])
+            continue;
+        if (poles[i].imag() == 0.0) {
+            factors.push_back({-poles[i].real(), 0.0, false});
+            used[i] = true;
+            continue;
         }
+        Eigen::Index partner = i + 1;
+        while (partner < n && (used[partner] || poles[partner] != std::conj(poles[i])))
+            ++partner;
+        if (partner == n)
+            return std::nullopt;
+        const double real = poles[i].real(), imag = poles[i].imag();
+        factors.push_back({-2.0 * real, real * real + imag * imag, true});
+        used[i] = used[partner] = true;
     }
-    return result;
+    // A fixed factor order removes another source of order-dependent rounding.
+    std::sort(factors.begin(), factors.end(), [](const Factor& a, const Factor& b) {
+        if (a.quadratic != b.quadratic)
+            return a.quadratic < b.quadratic;
+        if (a.linear != b.linear)
+            return a.linear < b.linear;
+        return a.constant < b.constant;
+    });
+    std::vector<double> coefficients(static_cast<std::size_t>(n + 1), 0.0);
+    coefficients[0] = 1.0;
+    Eigen::Index count = 1;
+    for (const Factor& f : factors) {
+        const bool pair = f.quadratic;
+        for (Eigen::Index j = count + static_cast<Eigen::Index>(pair); j > 0; --j) {
+            coefficients[j] = std::fma(f.linear, coefficients[j - 1], coefficients[j]);
+            if (pair && j >= 2)
+                coefficients[j] = std::fma(f.constant, coefficients[j - 2], coefficients[j]);
+        }
+        count += pair ? 2 : 1;
+    }
+    return coefficients;
 }
+
 double saturate(double value, double lower, double upper) {
     return std::min(upper, std::max(lower, value));
 }
@@ -93,6 +135,99 @@ double filtered_measurement_difference(double measurement, double previous, doub
                                                      : 0.5 * measurement - 0.5 * previous;
     return numerator / (0.5 * sample_time + 0.5 * filter_time);
 }
+// The ordinary update retains its vector-free arithmetic. Exceptional
+// dyadic sums are accumulated without rounding individual products first.
+// This also handles cancellation of terms individually outside binary64.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+double exact_pid_integral(double integral, double sample, double previous_error,
+                          double error) {
+    using Accumulator = detail::QuadraticCostAccumulator;
+    Accumulator total;
+    const auto period = Accumulator::split(sample);
+    total.add(period, Accumulator::split(error), 1.0, true);
+    total.add(period, Accumulator::split(previous_error), 1.0, true);
+    total.add(Accumulator::split(integral), Accumulator::split(1.0), 1.0, false);
+    return total.finish();
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+double exact_pid_command(const PidOptions& options, double error, double integral,
+                         double derivative) {
+    using Accumulator = detail::QuadraticCostAccumulator;
+    Accumulator total;
+    total.add(Accumulator::split(options.kp), Accumulator::split(error), 1.0, false);
+    total.add(Accumulator::split(options.ki), Accumulator::split(integral), 1.0, false);
+    total.add(Accumulator::split(-options.kd), Accumulator::split(derivative), 1.0, false);
+    return total.finish();
+}
+
+bool small_pid_product(double coefficient, double value) {
+    return coefficient != 0.0 && value != 0.0 &&
+           std::abs(coefficient * value) < std::numeric_limits<double>::min();
+}
+
+bool exceptional_pid_increment(double half_period, double error_sum, double increment) {
+    return half_period < std::numeric_limits<double>::min() || !std::isfinite(increment) ||
+           (std::abs(increment) < std::numeric_limits<double>::min() && error_sum != 0.0);
+}
+
+bool exceptional_pid_command(const PidOptions& options, double error, double integral,
+                             double derivative, double command) {
+    return !std::isfinite(command) ||
+           (std::abs(command) < std::numeric_limits<double>::min() &&
+            (small_pid_product(options.kp, error) || small_pid_product(options.ki, integral) ||
+             small_pid_product(options.kd, derivative)));
+}
+
+struct PidRangeUpdate { double integral, unsaturated; };
+
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+PidRangeUpdate repair_pid_update(const PidOptions& options, double integral,
+                                  double previous_error, double error, double derivative,
+                                  bool saturated_high, bool saturated_low) {
+    if (!std::isfinite(error))
+        throw std::overflow_error("PID error exceeds numerical range");
+    if (!std::isfinite(derivative))
+        throw std::overflow_error("PID derivative state exceeds numerical range");
+    const double half_period = 0.5 * options.sample_time;
+    const double error_sum = error + previous_error;
+    const double increment = half_period * error_sum;
+    const bool exceptional = exceptional_pid_increment(half_period, error_sum, increment);
+    // Positive period means the exact proposed increment has the sign of
+    // the error sum even when its magnitude alone is outside double range.
+    const double signed_increment = exceptional ? error_sum : increment;
+    const double direction = options.ki < 0.0 ? -signed_increment : signed_increment;
+    const bool winds_further = options.ki != 0.0 &&
+                               ((saturated_high && direction > 0.0) ||
+                                (saturated_low && direction < 0.0));
+    if (!winds_further) {
+        double next = integral + increment;
+        if (exceptional || !std::isfinite(next))
+            next = exact_pid_integral(integral, options.sample_time, previous_error, error);
+        if (!std::isfinite(next))
+            throw std::overflow_error("PID integral state exceeds numerical range");
+        integral = next;
+    }
+    double unsaturated = options.kp * error + options.ki * integral - options.kd * derivative;
+    if (exceptional_pid_command(options, error, integral, derivative, unsaturated))
+        unsaturated = exact_pid_command(options, error, integral, derivative);
+    if (!std::isfinite(saturate(unsaturated, options.minimum_output, options.maximum_output)))
+        throw std::overflow_error("PID limited command exceeds numerical range");
+    return {integral, unsaturated};
+}
+
 } // namespace
 
 PolePlacementResult pole_place_siso(const Matrix& A, const Matrix& B, const ComplexVector& desired,
@@ -106,7 +241,7 @@ PolePlacementResult pole_place_siso(const Matrix& A, const Matrix& B, const Comp
             "relative rank tolerance must be finite or negative for default");
 
     PolePlacementResult out;
-    const Matrix ctrb = controllability(A, B);
+    const Matrix ctrb = detail::build_controllability_matrix<1>(A, B);
     Eigen::JacobiSVD<Matrix> svd(ctrb);
     const Vector singular = svd.singularValues();
     const double smax = singular.size() ? singular[0] : 0.0;
@@ -125,38 +260,52 @@ PolePlacementResult pole_place_siso(const Matrix& A, const Matrix& B, const Comp
         return out;
     }
 
-    double pole_scale = 1.0;
-    for (Eigen::Index i = 0; i < n; ++i)
-        pole_scale = std::max(pole_scale, std::abs(desired[i]));
-    const double conjugacy_tolerance = 1e-10 * pole_scale;
-    for (Eigen::Index i = 0; i < n; ++i) {
-        double nearest = std::numeric_limits<double>::infinity();
-        for (Eigen::Index j = 0; j < n; ++j)
-            nearest = std::min(nearest, std::abs(desired[j] - std::conj(desired[i])));
-        if (nearest > conjugacy_tolerance)
-            throw std::invalid_argument("desired poles must be closed under complex conjugation");
+    std::vector<double> coefficients;
+    if (auto exact = exact_real_characteristic(desired)) {
+        coefficients = std::move(*exact);
+    } else {
+        double pole_scale = 1.0;
+        for (Eigen::Index i = 0; i < n; ++i)
+            pole_scale = std::max(pole_scale, std::abs(desired[i]));
+        const double conjugacy_tolerance = 1e-10 * pole_scale;
+        for (Eigen::Index i = 0; i < n; ++i) {
+            double nearest = std::numeric_limits<double>::infinity();
+            for (Eigen::Index j = 0; j < n; ++j)
+                nearest = std::min(nearest, std::abs(desired[j] - std::conj(desired[i])));
+            if (nearest > conjugacy_tolerance)
+                throw std::invalid_argument("desired poles must be closed under complex conjugation");
+        }
+
+        // Preserve the legacy approximate-conjugacy polynomial check.
+        std::vector<Complex> complex_coefficients(static_cast<size_t>(n + 1), Complex(0.0, 0.0));
+        complex_coefficients[0] = Complex(1.0, 0.0);
+        Eigen::Index coefficient_count = 1;
+        for (Eigen::Index i = 0; i < n; ++i) {
+            for (Eigen::Index j = coefficient_count; j > 0; --j)
+                complex_coefficients[static_cast<size_t>(j)] -=
+                    desired[i] * complex_coefficients[static_cast<size_t>(j - 1)];
+            ++coefficient_count;
+        }
+        for (const Complex c : complex_coefficients)
+            if (std::abs(c.imag()) > conjugacy_tolerance)
+                throw std::invalid_argument(
+                    "desired poles do not define a real characteristic polynomial");
+
+        coefficients.reserve(complex_coefficients.size());
+        for (const Complex c : complex_coefficients)
+            coefficients.push_back(c.real());
+    }
+    if (!std::all_of(coefficients.begin(), coefficients.end(),
+                     [](double value) { return std::isfinite(value); })) {
+        out.message = "Desired characteristic polynomial exceeds the numerical range";
+        return out;
     }
 
-    // Horner evaluation of the desired monic characteristic polynomial at A.
-    std::vector<Complex> coefficients(static_cast<size_t>(n + 1), Complex(0.0, 0.0));
-    coefficients[0] = Complex(1.0, 0.0);
-    Eigen::Index coefficient_count = 1;
-    for (Eigen::Index i = 0; i < n; ++i) {
-        for (Eigen::Index j = coefficient_count; j > 0; --j)
-            coefficients[static_cast<size_t>(j)] -=
-                desired[i] * coefficients[static_cast<size_t>(j - 1)];
-        ++coefficient_count;
-    }
-    for (const Complex c : coefficients)
-        if (std::abs(c.imag()) > conjugacy_tolerance)
-            throw std::invalid_argument(
-                "desired poles do not define a real characteristic polynomial");
-
-    Matrix phi = coefficients[0].real() * Matrix::Identity(n, n);
+    Matrix phi = coefficients[0] * Matrix::Identity(n, n);
     Matrix horner_workspace(n, n);
     for (Eigen::Index i = 1; i <= n; ++i) {
         horner_workspace.noalias() = phi * A;
-        horner_workspace.diagonal().array() += coefficients[static_cast<size_t>(i)].real();
+        horner_workspace.diagonal().array() += coefficients[static_cast<size_t>(i)];
         phi.swap(horner_workspace);
     }
     // Ackermann: K=e_n' C^-1 phi(A), computed through a transposed solve.
@@ -177,8 +326,13 @@ PolePlacementResult pole_place_siso(const Matrix& A, const Matrix& B, const Comp
         out.message = "Ackermann solve returned non-finite gains";
         return out;
     }
-    Eigen::EigenSolver<Matrix> eig(A - B * out.K, false);
-    if (eig.info() != Eigen::Success) {
+    Matrix closed_loop = A - B * out.K;
+    if (!closed_loop.allFinite()) {
+        out.message = "Closed-loop state matrix is non-finite";
+        return out;
+    }
+    Eigen::EigenSolver<Matrix> eig(detail::balanced_pole_matrix(closed_loop), false);
+    if (eig.info() != Eigen::Success || !eig.eigenvalues().allFinite()) {
         out.status = NumericalStatus::numerical_failure;
         out.message = "closed-loop eigenvalue computation failed";
         return out;
@@ -227,32 +381,52 @@ double SampledPid::step(double setpoint, double measurement) {
     require_finite(setpoint, "setpoint");
     require_finite(measurement, "measurement");
     const double error = setpoint - measurement;
-    if (!initialized_) {
-        previous_measurement_ = measurement;
-        previous_error_ = error;
-        initialized_ = true;
-    }
+
+    // Seed uninitialized history locally. Do not advance any memory until
+    // the complete sample, including the limited command, is representable.
+    const double previous_measurement = initialized_ ? previous_measurement_ : measurement;
+    const double previous_error = initialized_ ? previous_error_ : error;
     const double Ts = options_.sample_time;
-    const double difference = measurement - previous_measurement_;
+    const double difference = measurement - previous_measurement;
     double derivative_input = derivative_input_weight_ * (difference / Ts);
     if (!std::isfinite(derivative_input) ||
         derivative_input_weight_ < std::numeric_limits<double>::min())
         derivative_input = filtered_measurement_difference(
-            measurement, previous_measurement_, difference, Ts,
+            measurement, previous_measurement, difference, Ts,
             options_.derivative_filter_time_constant);
     const double filtered_derivative = derivative_decay_ * derivative_ + derivative_input;
-    const bool winds_further = (saturated_high_ && options_.ki * error > 0.0) ||
-                               (saturated_low_ && options_.ki * error < 0.0);
-    if (!winds_further)
-        integral_ += 0.5 * Ts * (error + previous_error_);
-    const double unsaturated = options_.kp * error + options_.ki * integral_ -
-                               options_.kd * filtered_derivative;
+    const double half_period = 0.5 * Ts;
+    const double error_sum = error + previous_error;
+    const double increment = half_period * error_sum;
+    // Ordinary conditional integration and command evaluation stay in the
+    // original order. Classify exceptional products on this local update.
+    const double direction = options_.ki < 0.0 ? -increment : increment;
+    const bool winds_further = options_.ki != 0.0 &&
+                               ((saturated_high_ && direction > 0.0) ||
+                                (saturated_low_ && direction < 0.0));
+    double integral = winds_further ? integral_ : integral_ + increment;
+    double unsaturated = options_.kp * error + options_.ki * integral -
+                         options_.kd * filtered_derivative;
+    // With finite gains, a finite unsaturated command also implies all
+    // three stored operands are finite: even zero times infinity is NaN.
+    // The range path independently checks state values before committing.
+    if (exceptional_pid_command(options_, error, integral, filtered_derivative, unsaturated) ||
+        exceptional_pid_increment(half_period, error_sum, increment)) {
+        const auto repaired = repair_pid_update(options_, integral_, previous_error, error,
+                                               filtered_derivative, saturated_high_, saturated_low_);
+        integral = repaired.integral;
+        unsaturated = repaired.unsaturated;
+    }
     const double command = saturate(unsaturated, options_.minimum_output, options_.maximum_output);
+    // A genuinely out-of-range unsaturated command may still be clamped to
+    // a finite limit; retain its saturation direction for antiwindup.
+    integral_ = integral;
     derivative_ = filtered_derivative;
     saturated_high_ = unsaturated > options_.maximum_output;
     saturated_low_ = unsaturated < options_.minimum_output;
     previous_measurement_ = measurement;
     previous_error_ = error;
+    initialized_ = true;
     return command;
 }
 

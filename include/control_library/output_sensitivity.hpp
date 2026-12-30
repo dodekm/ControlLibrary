@@ -16,7 +16,10 @@ struct SampledExperiment {
     Vector initial_state;
     /// @brief Column k is used over the preceding interval and for the measurement at time k.
     Matrix inputs;
-    /// @brief Derivative of the initial state with respect to the parameters. Empty selects zero.
+    /// @brief Derivative of the initial state with respect to the parameters.
+    /// Empty selects a fixed initial state (zero derivative). A value-only
+    /// first measurement or first discrete transition then needs numerical
+    /// parameter derivatives alone.
     Matrix initial_parameter_jacobian;
 };
 
@@ -28,6 +31,9 @@ struct ExperimentOptions {
     TimedOdeOptions
         integration;
     /// @brief Whether to propagate and record output derivatives with respect to the parameters.
+    /// An experiment with no outputs and a numerical value-only dynamics/transition needs
+    /// only nominal states; its enabled output Jacobian retains zero rows and q columns.
+    /// The continuous case uses the adaptive state-only error norm, as when sensitivities are disabled.
     bool compute_sensitivities{true};
 };
 

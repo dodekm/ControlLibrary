@@ -2,9 +2,11 @@
 #include <control_library/optimization.hpp>
 
 #include "ode_internal.hpp"
+#include "finite_difference_internal.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -13,6 +15,21 @@ namespace {
 
 bool positive(double value) {
     return std::isfinite(value) && value > 0;
+}
+
+// Use the actual finite probe coordinates, including when their separation
+// or the residual difference is too large to represent before division.
+void shooting_difference(Eigen::Ref<Vector> column, const Vector& upper, const Vector& lower,
+                         double upper_coordinate, double lower_coordinate) {
+    const double width = upper_coordinate - lower_coordinate;
+    if (std::isfinite(width)) {
+        detail::difference_column(column, upper, lower, width);
+    } else {
+        const double half_width = 0.5 * upper_coordinate - 0.5 * lower_coordinate;
+        detail::difference_column(
+            column, upper, lower,
+            detail::CentralDifferenceInterval{lower_coordinate, upper_coordinate, half_width, true});
+    }
 }
 
 BoundaryValueResult shoot(const BoundaryValueProblem& problem, const Vector& initial,
@@ -48,13 +65,15 @@ BoundaryValueResult solve_boundary_value(const BoundaryValueProblem& problem,
                                          const BoundaryValueOptions& options) {
     const auto& integration = options.integration;
     if (!problem.dynamics || !problem.boundary_residual || !initial_state_guess.size() ||
-        !initial_state_guess.allFinite() || !positive(problem.final_time - problem.initial_time) ||
+        !initial_state_guess.allFinite() || !std::isfinite(problem.initial_time) ||
+        !std::isfinite(problem.final_time) || !(problem.initial_time < problem.final_time) ||
         !positive(options.residual_tolerance) || !positive(options.difference_step) ||
         options.maximum_iterations < 1 || options.maximum_backtracks < 0 ||
         !integration.events.empty() || !positive(integration.absolute_tolerance) ||
         !std::isfinite(integration.relative_tolerance) || integration.relative_tolerance < 0 ||
-        !positive(integration.minimum_step) || !std::isfinite(integration.initial_step) ||
-        integration.initial_step < 0 || !std::isfinite(integration.maximum_step) ||
+        !std::isfinite(integration.minimum_step) || integration.minimum_step < 0 ||
+        !std::isfinite(integration.initial_step) || integration.initial_step < 0 ||
+        !std::isfinite(integration.maximum_step) ||
         integration.maximum_step < 0 || integration.maximum_steps < 1) {
         throw std::invalid_argument("Invalid boundary-value problem or shooting options");
     }
@@ -85,23 +104,43 @@ BoundaryValueResult solve_boundary_value(const BoundaryValueProblem& problem,
         }
 
         for (Eigen::Index col = 0; col < size; ++col) {
-            const double step = options.difference_step * std::max(1.0, std::abs(initial(col)));
+            const double center = initial(col);
+            const double step = options.difference_step * std::max(1.0, std::abs(center));
             Vector plus = initial;
             Vector minus = initial;
             plus(col) += step;
             minus(col) -= step;
+            if (plus(col) == center)
+                plus(col) = std::nextafter(center, std::numeric_limits<double>::infinity());
+            if (minus(col) == center)
+                minus(col) = std::nextafter(center, -std::numeric_limits<double>::infinity());
             // A Jacobian probe only needs its endpoint to evaluate the boundary residual.
-            const auto upper = shoot(problem, plus, integration, /*record_history=*/false);
-            const auto lower = shoot(problem, minus, integration, /*record_history=*/false);
-            if (upper.complete() && lower.complete() && positive(plus(col) - minus(col))) {
-                jacobian.col(col) =
-                    (upper.boundary_residual - lower.boundary_residual) / (plus(col) - minus(col));
-            } else if (upper.complete() && positive(plus(col) - initial(col))) {
-                jacobian.col(col) = (upper.boundary_residual - current.boundary_residual) /
-                                    (plus(col) - initial(col));
-            } else if (lower.complete() && positive(initial(col) - minus(col))) {
-                jacobian.col(col) = (current.boundary_residual - lower.boundary_residual) /
-                                    (initial(col) - minus(col));
+            // Do not invoke an integration for an unrepresentable initial coordinate.
+            BoundaryValueResult upper, lower;
+            if (std::isfinite(plus(col)) && plus(col) > center)
+                upper = shoot(problem, plus, integration, /*record_history=*/false);
+            if (std::isfinite(minus(col)) && minus(col) < center)
+                lower = shoot(problem, minus, integration, /*record_history=*/false);
+            if (upper.complete() && lower.complete()) {
+                const double width = plus(col) - minus(col);
+                const bool half_width = !std::isfinite(width);
+                const detail::CentralDifferenceInterval interval{
+                    minus(col), plus(col),
+                    half_width ? 0.5 * plus(col) - 0.5 * minus(col) : width,
+                    half_width};
+                // Unequal represented probes need the derivative at the
+                // accepted shooting point, not at their shifted midpoint.
+                // Reuse its residual in the common guarded three-point
+                // correction without another integration.
+                detail::difference_column_at_center(jacobian.col(col), upper.boundary_residual,
+                                                    lower.boundary_residual,
+                                                    current.boundary_residual, center, interval);
+            } else if (upper.complete()) {
+                shooting_difference(jacobian.col(col), upper.boundary_residual,
+                                    current.boundary_residual, plus(col), center);
+            } else if (lower.complete()) {
+                shooting_difference(jacobian.col(col), current.boundary_residual,
+                                    lower.boundary_residual, center, minus(col));
             } else {
                 current.status = NumericalStatus::numerical_failure;
                 current.message = "Unable to evaluate a shooting Jacobian column";

@@ -35,7 +35,9 @@ struct ExplicitLinearMpcResult {
 /// @brief Prepared piecewise-affine model predictive state regulation.
 ///
 /// Uses the same stage and terminal cost as LinearMpc. Bounds on state apply from x[1] through
-/// x[N]. Offline active-set enumeration can grow combinatorially, so the method is intended for
+/// x[N]. Region candidates are also checked in the rolled-out physical state and input
+/// coordinates, using the configured tolerance with unit floor one and no condensed-row scaling.
+/// Offline active-set enumeration can grow combinatorially, so the method is intended for
 /// small problems.
 class ExplicitLinearMpc {
   public:
@@ -97,6 +99,8 @@ class ExplicitLinearMpc {
     detail::LinearCostRoundoff cost_roundoff_;
     Eigen::Index horizon_;
     Prepared prepared_;
+    Vector input_lower_, input_upper_, state_lower_, state_upper_;
+    double feasibility_tolerance_;
 };
 
 }

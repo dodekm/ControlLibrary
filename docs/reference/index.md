@@ -12,9 +12,26 @@ with the header for the task at hand, or include
 | Build a plant, linearize it, or analyze an interconnected system | @ref cl_modeling |
 | Integrate an ODE, solve a boundary-value problem, or simulate a sampled loop | @ref cl_simulation |
 | Design feedback, reference tracking, or predictive control | @ref cl_control |
+| Tune model-based PI/PID for a stable time-delay process | @ref control_library::tune_pid_time_delay |
+| Interpolate scheduled affine state feedback within a bounded parameter domain | @ref control_library::ScheduledStateFeedback |
+| Evaluate an explicitly sampled scalar super-twisting law | @ref control_library::SampledSuperTwisting |
+| Evaluate one nominal continuous strict-feedback backstepping action | @ref control_library::backstepping_strict_feedback |
+| Evaluate pointwise SISO input-output cancellation or continuous ideal tracking | @ref control_library::input_output_feedback_linearize, @ref control_library::feedback_linearization_track |
+| Evaluate supplied matched-gradient shaping and diagonal damping injection | @ref control_library::evaluate_passivity_damping_injection |
+| Select the farthest admissible represented scalar reference along a feasible segment | @ref control_library::govern_scalar_reference |
+| Read a sampled SISO Smith corrected feedback signal from a supplied delayed nominal model | @ref control_library::SmithDelayPredictor |
+| Filter a scalar reference causally with fixed positive factored taps and explicit raw history | @ref control_library::SampledReferencePrefilter |
+| Update a bounded scalar repetitive correction at a caller-supplied sample phase | @ref control_library::SampledRepetitiveCompensator |
+| Request bounded scalar experimental probes and consume caller-measured finite costs | @ref control_library::PairedExtremumSeeker |
+| Design a stable-pole-zero fixed-DC-gain lead/lag response at one supplied complex target | @ref control_library::design_fixed_dc_gain_compensator |
 | Analyze loop sensitivity and robustness margins | @ref control_library::analyze_frequency_robustness |
 | Estimate states from measurements, online or after an experiment | @ref cl_estimation |
 | Estimate parameters, check excitation, or recover frequency response data | @ref cl_identification |
+| Intersect scalar affine hard-bounded observations with a finite prior | @ref control_library::ScalarSetMembershipEstimator |
+| Detect a fixed-baseline scalar change with exact first-threshold crossing | @ref control_library::PageCusumDetector |
+| Fit a numerical scalar AR predictor from supplied covariance lags | @ref control_library::fit_yule_walker |
+| Fit a causal scalar degree-one or degree-two polynomial at the newest uniform sample and read its slope | @ref control_library::SampledPolynomialEndpointFilter |
+| Apply a causal scalar trailing-window median/MAD outlier heuristic with exact represented threshold comparisons | @ref control_library::SampledHampelFilter |
 | Fit a model or solve a constrained numerical problem | @ref cl_optimization |
 | Model a serial robot, solve inverse kinematics, or model an actuator | @ref cl_robotics |
 
@@ -70,9 +87,25 @@ state feedback, and sampled loop sensitivity.
 | Topic | Runnable example |
 | ----- | ---------------- |
 | Local linearization, Kalman filtering, LQR, and linear MPC | @ref pendulum.cpp "Pendulum" |
+| Model-based PI tuning of a stable time-delay process | @ref pid_tuning.cpp "PI/PID tuning" |
+| Pointwise input-output feedback linearization of a normalized laboratory scalar model | @ref feedback_linearization_consumer.cpp "Feedback linearization" |
+| Scalar reference governor for a supplied normalized thermal-process admissibility set | @ref scalar_reference_governor_consumer.cpp "Scalar reference governor" |
+| Sampled Smith output-delay correction for a normalized laboratory scalar model | @ref smith_delay_predictor_consumer.cpp "Smith delay predictor" |
+| Causal normalized scalar reference FIR with nominal ZVD tap factors | @ref reference_prefilter_consumer.cpp "Reference prefilter" |
+| Fixed DC gain lead and lag designs for two supplied normalized complex responses | @ref fixed_gain_compensator_consumer.cpp "Fixed DC gain compensator" |
+| Bounded phase-memory repetitive compensation | @ref repetitive_compensator_consumer.cpp "Repetitive compensator" |
+| Bounded paired experimental finite-difference extremum seeking | @ref paired_extremum_seeking_consumer.cpp "Paired extremum seeking" |
 | Batch and recursive least squares | @ref identification.cpp "Dynamical parameter estimation" |
+| Calibration with uncertainty in both measured predictor and response | @ref total_least_squares.cpp "Total least squares" |
+| Weighted sequential square-root information calibration | @ref square_root_recursive_least_squares.cpp "Square-root RLS" |
+| Streaming scalar gain calibration with hard observation bounds | @ref scalar_set_membership_consumer.cpp "Scalar set membership" |
+| Two-sided fixed-baseline Page CUSUM detector | @ref page_cusum_consumer.cpp "Page CUSUM" |
+| Covariance-sequence Yule-Walker AR identification | @ref yule_walker_consumer.cpp "Yule-Walker" |
+| Causal sampled polynomial endpoint value and derivative | @ref polynomial_endpoint_filter_consumer.cpp "Polynomial endpoint filter" |
+| Causal trailing-window scalar median/MAD outlier replacement | @ref hampel_filter_consumer.cpp "Hampel filter" |
 | Bootstrap particle filtering and systematic resampling | @ref particle_filter.cpp "Particle filter" |
 | Serial-chain pose tracking | @ref inverse_kinematics.cpp "Inverse kinematics" |
+| Finite-window reachability and observability | @ref finite_horizon_gramians.cpp "Finite-horizon Gramians" |
 | State-space frequency response evaluated over an angular-frequency grid | @ref frequency_response_batch.cpp "Batched frequency response" |
 | Bounded direct shooting | @ref nonlinear_trajectory.cpp "Nonlinear trajectory optimization" |
 | Motor and robot models, automatic differentiation, and continuous-discrete EKF | @ref robot_drive.cpp "Motor-driven robot" |

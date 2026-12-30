@@ -76,6 +76,18 @@ class QuadraticCostAccumulator {
         }
     }
 
+    // Merge two unfinished exact sums without rounding or changing existing
+    // storage. Return false, preserving both operands, if either magnitude
+    // would exceed the fixed accumulator range (including self-merge).
+    bool merge(const QuadraticCostAccumulator& other) {
+        Words p{}, n{};
+        if (!sum_words(p, positive_, other.positive_) ||
+            !sum_words(n, negative_, other.negative_)) return false;
+        positive_ = p;
+        negative_ = n;
+        return true;
+    }
+
     double finish() {
         const Magnitude magnitude = subtract_magnitudes();
         if (!magnitude.words) {
@@ -84,6 +96,36 @@ class QuadraticCostAccumulator {
         const int lowest = std::max(magnitude.highest - precision + 1,
                                     subnormal_exponent - base_exponent);
         const double rounded = std::scalbn(rounded_significand(magnitude, lowest),
+                                          base_exponent + lowest);
+        return magnitude.negative ? -rounded : rounded;
+    }
+
+    // Round the exact signed sum divided by six, without first rounding the
+    // (possibly unrepresentable) dividend. Integer long division produces
+    // an exact quotient and remainder. Bit zero is far below the lowest
+    // possible binary64 guard bit, so a nonzero remainder may be folded into
+    // that bit as sticky information without changing a retained/guard bit.
+    double finish_divided_by_six() {
+        static_assert(subnormal_exponent - base_exponent > 1,
+                      "Remainder sticky bit must lie below every binary64 guard bit");
+        const Magnitude magnitude = subtract_magnitudes();
+        if (!magnitude.words) return 0.;
+        Words quotient{};
+        std::size_t count = static_cast<std::size_t>(magnitude.highest / word_bits) + 1;
+        Wide remainder = 0;
+        for (std::size_t i = count; i-- != 0;) {
+            const Wide dividend = (remainder << word_bits) | (*magnitude.words)[i];
+            quotient[i] = static_cast<Word>(dividend / 6U);
+            remainder = dividend % 6U;
+        }
+        if (remainder != 0) quotient[0] |= Word{1};
+        while (count != 0 && quotient[count - 1] == 0) --count;
+        if (count == 0) return magnitude.negative ? -0. : 0.;
+        const int highest = static_cast<int>((count - 1) * word_bits) +
+                            std::ilogb(static_cast<double>(quotient[count - 1]));
+        const Magnitude divided{&quotient, highest, magnitude.negative};
+        const int lowest = std::max(highest - precision + 1, subnormal_exponent - base_exponent);
+        const double rounded = std::scalbn(rounded_significand(divided, lowest),
                                           base_exponent + lowest);
         return magnitude.negative ? -rounded : rounded;
     }
@@ -100,6 +142,16 @@ class QuadraticCostAccumulator {
     }
 
   private:
+    static bool sum_words(Words& result, const Words& a, const Words& b) {
+        Wide carry = 0;
+        for (std::size_t i = 0; i < word_count; ++i) {
+            const Wide total = static_cast<Wide>(a[i]) + b[i] + carry;
+            result[i] = static_cast<Word>(total);
+            carry = total >> word_bits;
+        }
+        return carry == 0;
+    }
+
     Magnitude subtract_magnitudes() {
         // std::array comparisons are lexicographic in storage order, so compare
         // explicitly from the most significant digit before subtracting.

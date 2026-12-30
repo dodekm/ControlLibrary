@@ -76,6 +76,10 @@ struct ArxFitResult {
 /// @brief Fit coefficients to one-step prediction errors on uniformly sampled data.
 /// For zero ridge, a deficient fit returns a truncated minimum-norm estimate
 /// and a numerical failure status. Positive ridge leaves the reported raw rank unchanged.
+/// Exactly zero-regressor observations contribute constant objective terms,
+/// preserved in the residual but excluded from both SVD/QR right-hand side projections.
+/// An extreme, exactly row-disjoint lag design may recover independent singular
+/// modes and scalar ridge coefficients in original physical units.
 /// @param structure Output order and per-channel input orders and delays.
 /// @param inputs One column per sample and one row per input channel.
 /// @param outputs Scalar output record aligned with the input columns.
@@ -90,12 +94,16 @@ ArxFitResult fit_arx(const ArxStructure& structure, const Matrix& inputs, const 
 /// @param inputs Input columns for all samples.
 /// @param outputs Measured scalar output for all samples.
 /// @return Predictions for samples [H, N), where H is the largest lag among the output order and input delay plus taps minus one.
+/// Severe product cancellation and range loss trigger an exact-product reduction.
+/// @throws std::runtime_error If a prediction is not representable as a finite double.
 Vector predict_arx_one_step(const ArxModel& model, const Matrix& inputs, const Vector& outputs);
 /// @brief Generate a free-running scalar output sequence.
 /// @param model ARX structure and coefficients.
 /// @param inputs Input columns for all samples.
 /// @param output_prefix Measured or chosen prefix [0, H) for the largest required lag H.
 /// @return Predictions for samples [H, N), using previous predictions after the prefix.
+/// Each recursive sample uses the same guarded accumulation as one-step prediction.
+/// @throws std::runtime_error If a prediction is not representable as a finite double.
 Vector simulate_arx(const ArxModel& model, const Matrix& inputs, const Vector& output_prefix);
 
 /// @brief Build a zero-state equivalent discrete state-space realization.
@@ -104,6 +112,7 @@ Vector simulate_arx(const ArxModel& model, const Matrix& inputs, const Vector& o
 /// @param max_states Maximum allowed number of states for the dense realization.
 /// @return Discrete realization with the sample period of the ARX model.
 /// @throws std::invalid_argument If the model or state budget is invalid.
+/// @throws std::runtime_error If a realization coefficient is not representable as a finite double.
 DiscreteStateSpace arx_state_space(const ArxModel& model, Eigen::Index max_states = 256);
 
 } // namespace control_library

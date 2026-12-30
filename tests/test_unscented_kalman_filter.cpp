@@ -411,8 +411,9 @@ void test_subnormal_variance_is_retained() {
     const double tiny = std::numeric_limits<double>::denorm_min();
     UnscentedKalmanFilter filter(system, variance(0.0), Matrix(), scalar(0.0), variance(tiny));
     check(filter.covariance()(0, 0) == tiny, "Symmetrization retains a subnormal diagonal variance");
-    check(filter.predict(Vector()).complete() && signed_radius < 0.0,
-          "Positive subnormal variance generates nonzero sigma offsets");
+    check(filter.predict(Vector()).complete() && signed_radius < 0.0 &&
+              filter.covariance()(0, 0) == tiny,
+          "Positive subnormal variance generates nonzero sigma offsets and survives summation");
 }
 
 void test_negative_covariance_adjustment() {
@@ -432,6 +433,292 @@ void test_negative_covariance_adjustment() {
           "A negative transformed variance still fails covariance validation");
     check(invalid.state()(0) == 0.0 && invalid.covariance()(0, 0) == 0.5,
           "An indefinite transformed covariance preserves the prior estimate");
+}
+
+void test_centered_signed_covariance() {
+    // At a zero-mean scalar quadratic map the UT covariance is
+    // amplitude^2 * (beta + alpha^2 * kappa).
+    for (double alpha : {1.0, 0.5, 0.25}) {
+        for (double amplitude : {1.0, 1e8, 0x1p600}) {
+            const auto square = [amplitude](const Vector& x, const Vector&) {
+                return scalar(amplitude * x[0] * x[0]);
+            };
+            const NonlinearDiscreteSystem system{1, 0, 0, 1.0, square, {}};
+            for (double noise : {0.0, 0x1p-100}) {
+                UnscentedKalmanFilter filter(system, variance(noise), Matrix(), scalar(0.0),
+                                             variance(1.0), {alpha, 0.0, 0.0});
+                const auto predicted = filter.predict(Vector());
+                check(predicted.complete(), "Identical transformed outer points are valid");
+                near(predicted.state[0] / amplitude, 1.0, 2e-14, "Identical outer-point mean");
+                check(predicted.covariance(0, 0) == noise,
+                      "Identical outer points preserve exactly zero variance and added process noise");
+            }
+        }
+    }
+
+    struct TinyBeta { double amplitude, beta, covariance; };
+    for (const auto& fixture : {TinyBeta{1.0, 0x1p-60, 0x1p-60},
+                                TinyBeta{0x1p600, 0x1p-300, 0x1p900}}) {
+        const auto square = [&fixture](const Vector& x, const Vector&) {
+            return scalar(fixture.amplitude * x[0] * x[0]);
+        };
+        const NonlinearDiscreteSystem system{1, 0, 0, 1.0, square, {}};
+        UnscentedKalmanFilter tiny(system, variance(0.0), Matrix(), scalar(0.0), variance(1.0),
+                                  {0.5, fixture.beta, 0.0});
+        const auto predicted = tiny.predict(Vector());
+        check(predicted.complete(), "Small positive beta does not disappear in subtractive adjustment");
+        near(predicted.state[0] / fixture.amplitude, 1.0, 2e-14, "Small-beta mean");
+        near(predicted.covariance(0, 0) / fixture.covariance, 1.0, 3e-14,
+             "Small-beta covariance in its own units");
+    }
+
+    const auto square = [](const Vector& x, const Vector&) { return scalar(x[0] * x[0]); };
+    const auto mixed = [](const Vector& x, const Vector&) { return scalar(2.0 * x[0] + x[0] * x[0]); };
+    const NonlinearDiscreteSystem system{1, 0, 0, 1.0, square, {}};
+    UnscentedKalmanFilter positive_kappa(system, variance(0.0), Matrix(), scalar(0.0),
+                                         variance(1.0), {0.5, 0.0, 2.0});
+    const auto positive = positive_kappa.predict(Vector());
+    check(positive.complete(), "Positive outer-direction weight");
+    near(positive.covariance(0, 0), 0.5, 1e-14, "Kappa-dependent quadratic variance");
+
+    const NonlinearDiscreteSystem signed_system{1, 0, 0, 1.0, mixed, {}};
+    UnscentedKalmanFilter signed_valid(signed_system, variance(0.0), Matrix(), scalar(0.0),
+                                       variance(1.0), {1.0, 0.0, -0.5});
+    const auto signed_prediction = signed_valid.predict(Vector());
+    check(signed_prediction.complete(), "A negative mean-direction term can yield a PSD result");
+    near(signed_prediction.covariance(0, 0), 3.5, 2e-14,
+         "Retain the negative covariance contribution");
+
+    for (double beta : {std::nextafter(0.125, 0.0), 0.125, std::nextafter(0.125, 1.0)}) {
+        UnscentedKalmanFilter boundary(system, variance(0.0), Matrix(), scalar(0.0),
+                                        variance(1.0), {0.5, beta, -0.5});
+        const auto prediction = boundary.predict(Vector());
+        const double expected = beta - 0.125;
+        if (expected < 0.0) {
+            check(prediction.status == NumericalStatus::numerical_failure &&
+                      boundary.state()[0] == 0.0 && boundary.covariance()(0, 0) == 1.0,
+                  "A genuinely negative near-zero variance is not rounded away or clipped");
+        } else {
+            check(prediction.complete(), "Zero or positive near-cancellation variance");
+            if (expected == 0.0) {
+                check(prediction.covariance(0, 0) == 0.0, "Exact signed coefficient cancellation");
+            } else {
+                near(prediction.covariance(0, 0) / expected, 1.0, 3e-14,
+                     "Preserve the small positive signed-weight result");
+            }
+        }
+    }
+
+    // Three identical outer-point images also exercise a non-square spread.
+    const NonlinearDiscreteSystem multivariate{3, 0, 0, 1.0,
+        [](const Vector& x, const Vector&) { return Vector::Constant(3, x.squaredNorm()); }, {}};
+    UnscentedKalmanFilter many(multivariate, Matrix::Zero(3, 3), Matrix(), Vector::Zero(3),
+                                Matrix::Identity(3, 3), {0.7, 0.0, 0.0});
+    const auto many_result = many.predict(Vector());
+    check(many_result.complete() && many_result.covariance.isZero(0.0),
+          "Coincident outer images have zero covariance in three dimensions");
+    check((many_result.state.array() - 3.0).abs().maxCoeff() < 3e-14,
+          "Three-dimensional quadratic moment");
+
+    // A flat transformed measurement still admits a correction when R>0,
+    // but no fictitious information; with R=0 the innovation is truly singular.
+    const NonlinearDiscreteSystem measurement_system{1, 0, 1, 1.0, square, square};
+    for (double noise : {1e-20, 0.0}) {
+        UnscentedKalmanFilter filter(measurement_system, variance(0.0), variance(noise),
+                                     scalar(0.0), variance(1.0), {1.0, 0.0, 0.0});
+        const auto correction = filter.correct(scalar(1.0), Vector());
+        check(correction.complete() == (noise > 0.0) &&
+                  filter.state()[0] == 0.0 && filter.covariance()(0, 0) == 1.0,
+              "Zero transformed measurement covariance does not invent information or jitter");
+    }
+}
+
+void test_exact_zero_center_mean_weight() {
+    // At c=n the mean assigns zero weight to the mapped center. A very large
+    // central image is legal and must not erase the distinct outer images.
+    for (double spike : {0x1p54, -0x1p54, std::numeric_limits<double>::max()}) {
+        const auto map = [spike](const Vector& x, const Vector&) -> Vector {
+            return scalar(x(0) == 0.0 ? spike : x(0));
+        };
+        const NonlinearDiscreteSystem system{1, 0, 1, 1.0, map, map};
+        UnscentedKalmanFilter predict(system, variance(0.0), variance(1.0), scalar(0.0),
+                                      variance(1.0), {1.0, 0.0, 0.0});
+        const auto a = predict.predict(Vector());
+        check(a.complete(), "Zero central mean/covariance weight accepts a huge central image");
+        near(a.state(0), 0.0, 2e-15, "Outer-only prediction mean");
+        near(a.covariance(0, 0), 1.0, 2e-15, "Outer-only prediction covariance");
+        UnscentedKalmanFilter correct(system, variance(0.0), variance(1.0), scalar(0.0),
+                                       variance(1.0), {1.0, 0.0, 0.0});
+        const auto b = correct.correct(scalar(1.0), Vector());
+        check(b.complete(), "Outer-only correction completes");
+        near(b.state(0), 0.5, 2e-15, "Outer-only cross covariance");
+        near(b.covariance(0, 0), 0.5, 3e-15, "Outer-only posterior covariance");
+    }
+
+    // Default beta contributes covariance but not mean. A tiny beta can also
+    // contribute a finite nonzero variance despite beta-alpha^2 rounding to -1.
+    for (auto beta : {0x1p-60, 2.0}) {
+        const double spike = beta < 1.0 ? 0x1p30 : 0x1p54;
+        const auto map = [spike](const Vector& x, const Vector&) {
+            return scalar(x(0) == 0.0 ? spike : x(0));
+        };
+        const NonlinearDiscreteSystem system{1, 0, 1, 1.0, map, map};
+        const double covariance = 1.0 + beta * spike * spike;
+        UnscentedKalmanFilter predict(system, variance(0.0), variance(1.0), scalar(0.0),
+                                      variance(1.0), {1.0, beta, 0.0});
+        const auto a = predict.predict(Vector());
+        check(a.complete(), "Positive central covariance weight preserved");
+        near(a.state(0), 0.0, 2e-15, "Central covariance weight does not change outer mean");
+        near(a.covariance(0, 0) / covariance, 1.0, 3e-15,
+             "Separate outer and positive central covariance");
+        UnscentedKalmanFilter correct(system, variance(0.0), variance(1.0), scalar(0.0),
+                                       variance(1.0), {1.0, beta, 0.0});
+        const auto b = correct.correct(scalar(1.0), Vector());
+        check(b.complete(), "Positive central covariance measurement correction completes");
+        const double gain = 1.0 / (covariance + 1.0);
+        near(b.state(0) / gain, 1.0, 4e-15,
+             "Nonzero outer cross covariance survives huge central image");
+        near(b.covariance(0, 0), 1.0 - gain, 4e-15,
+             "Central covariance noise enters innovation but not cross term");
+    }
+
+    // Zero central mean weight is not restricted to the default alpha/kappa.
+    const double spike = 0x1p30;
+    const auto map = [spike](const Vector& x, const Vector&) {
+        return scalar(x(0) == 0.0 ? spike : x(0));
+    };
+    const NonlinearDiscreteSystem nondefault{1,0,1,1.0,map,map};
+    UnscentedKalmanFilter alternative(nondefault, variance(0.0), variance(1.0), scalar(0.0),
+                                      variance(1.0), {0.5, 0.0, 3.0});
+    const auto b = alternative.predict(Vector());
+    check(b.complete(), "Non-default exact c=n");
+    near(b.state(0), 0.0, 2e-15, "Alternative zero center mean");
+    near(b.covariance(0,0) / (1.0 + 0.75 * spike * spike), 1.0, 3e-15,
+         "Alternative central covariance weight equals 1-alpha^2+beta");
+
+    // Rounded n+kappa is one in both cases, but nonzero kappa still
+    // creates a positive or genuinely negative exact signed covariance term.
+    const NonlinearDiscreteSystem square_system{1, 0, 0, 1.0,
+        [](const Vector& x, const Vector&) { return scalar(x(0) * x(0)); }, {}};
+    for (double kappa : {0x1p-60, -0x1p-60}) {
+        UnscentedKalmanFilter near_zero(square_system, variance(0.0), Matrix(),
+                                       scalar(0.0), variance(1.0), {1.0, 0.0, kappa});
+        const auto result = near_zero.predict(Vector());
+        if (kappa > 0) {
+            check(result.complete(), "Tiny positive kappa must not be mistaken for exact c=n");
+            near(result.covariance(0,0) / kappa, 1.0, 3e-15,
+                 "Preserve tiny signed covariance despite rounded spread dimension");
+        } else {
+            check(!result.complete() && near_zero.state()(0) == 0.0 &&
+                      near_zero.covariance()(0,0) == 1.0,
+                  "Tiny genuinely negative covariance retains the prior");
+        }
+    }
+
+    // The raw central difference between opposite extremes overflows.
+    // Its tiny positive covariance-weight root leaves a finite contribution.
+    const auto extreme_map = [](const Vector& x,const Vector&) {
+        return scalar(x(0) == 0.0 ? -0x1p1023 : 0x1p1023);
+    };
+    const NonlinearDiscreteSystem extreme{1,0,0,1.0,extreme_map,{}};
+    UnscentedKalmanFilter scaled(extreme, variance(0.0), Matrix(), scalar(0.0),
+                                variance(1.0), {1.0, 0x1p-1030, 0.0});
+    const auto q = scaled.predict(Vector());
+    check(q.complete() && q.state(0) == 0x1p1023,
+          "Tiny central covariance weight scales opposite-extreme difference");
+    near(q.covariance(0,0) / 0x1p1018, 1.0, 2e-15,
+         "Finite covariance after scaling overflowing unweighted center displacement");
+
+    const NonlinearDiscreteSystem multivariate{3,0,0,1.0,
+        [](const Vector& x,const Vector&) -> Vector {
+            if (x.isZero(0.0))
+                return Vector::Constant(3, 0x1p60);
+            return x;
+        },{}};
+    UnscentedKalmanFilter multidim(multivariate, Matrix::Zero(3,3), Matrix(),
+        Vector::Zero(3), Matrix::Identity(3,3), {1.0,0.0,0.0});
+    const auto multi = multidim.predict(Vector());
+    check(multi.complete() && multi.state.norm() < 3e-15 &&
+              (multi.covariance - Matrix::Identity(3,3)).norm() < 4e-15,
+          "Non-square spread equal-outer multivariate covariance");
+
+    // Large signed outer values cancel, but two small outer samples still
+    // contribute a finite centroid. Referencing to a huge first outer
+    // without exact mean recovery would erase that centroid.
+    const NonlinearDiscreteSystem cancelling{2,0,0,1.0,
+        [](const Vector& x,const Vector&) -> Vector {
+            const double y = x(0)>0.0?0x1p500 : (x(0)<0.0?-0x1p500 :
+                             (x(1)>0.0?1.0 : (x(1)<0.0?2.0:0x1p600)));
+            return Eigen::Vector2d(y, 0.0);
+        },{}};
+    UnscentedKalmanFilter cancel(cancelling, Matrix::Zero(2,2), Matrix(),
+        Vector::Zero(2), Matrix::Identity(2,2), {1.0,0.0,0.0});
+    const auto c = cancel.predict(Vector());
+    check(c.complete(), "Signed outer cancellation with small nonzero centroid");
+    near(c.state(0), 0.75, 2e-15, "Exact small mean after signed outer cancellation");
+    near(c.covariance(0,0) / 0x1p999, 1.0, 3e-15, "Finite dominant outer variance");
+}
+
+// Independent scalar UT polynomial moments, across physical output units.
+// For x~(0,P) at the three sigma points and f=d+a*x+b*x^2+c*x^3:
+// mean=d+b*P; cross=P*(a+c*radius^2);
+// covariance=P*(a+c*radius^2)^2+b^2*P^2*(beta+alpha^2*kappa).
+void test_signed_polynomial_quadrature() {
+    constexpr double prior = 0.75, b = 1.2, d = -0.4;
+    for (double units : {0x1p-250, 1.0, 0x1p250}) {
+        const double covariance_units = units * units;
+        for (double alpha : {0.25, 0.6, 1.0}) {
+            for (double kappa : {-0.5, 0.0, 1.25}) {
+                for (double beta : {0.0, 0.25 * alpha * alpha, 2.0}) {
+                    for (double a : {0.0, 1.3}) {
+                        const double c = a == 0.0 ? 0.0 : 0.2;
+                        const auto polynomial = [=](const Vector& x, const Vector&) {
+                            return scalar(units * (d + x[0] * (a + x[0] * (b + c * x[0]))));
+                        };
+                        const NonlinearDiscreteSystem system{1, 0, 1, 1.0, polynomial, polynomial};
+                        const double radius_squared = alpha * alpha * (1.0 + kappa) * prior;
+                        const double effective_linear = a + c * radius_squared;
+                        const double signed_term = b * b * prior * prior *
+                                                   (beta + alpha * alpha * kappa);
+                        const double mean = d + b * prior;
+                        const double cross = prior * effective_linear;
+                        const double variance_reference =
+                            prior * effective_linear * effective_linear + signed_term;
+                        const double noise = 3.0 + std::abs(signed_term);
+                        UnscentedKalmanFilter prediction(system, variance(0.0),
+                            variance(noise * covariance_units), scalar(0.0), variance(prior),
+                            {alpha, beta, kappa});
+                        const auto predicted = prediction.predict(Vector());
+                        if (variance_reference < -1e-14) {
+                            check(predicted.status == NumericalStatus::numerical_failure &&
+                                      prediction.state()[0] == 0.0 &&
+                                      prediction.covariance()(0, 0) == prior,
+                                  "Negative polynomial UT covariance retains the prior");
+                        } else {
+                            check(predicted.complete(), "Analytic polynomial prediction completes");
+                            near(predicted.state[0] / units, mean, 3e-13,
+                                 "Analytic polynomial mean");
+                            near(predicted.covariance(0, 0) / covariance_units,
+                                 variance_reference, 3e-12, "Analytic signed polynomial variance");
+                        }
+                        // A fresh scalar correction has an independently known
+                        // innovation covariance and cross term.
+                        UnscentedKalmanFilter correction(system, variance(0.0),
+                            variance(noise * covariance_units), scalar(0.0), variance(prior),
+                            {alpha, beta, kappa});
+                        const auto corrected = correction.correct(scalar(units * (mean + 0.4)),
+                                                                    Vector());
+                        const double innovation = variance_reference + noise;
+                        check(corrected.complete(), "Analytic polynomial correction completes");
+                        near(corrected.state[0], 0.4 * cross / innovation, 3e-13,
+                             "Analytic signed polynomial correction state");
+                        near(corrected.covariance(0, 0), prior - cross * cross / innovation, 3e-12,
+                             "Analytic signed polynomial posterior covariance");
+                    }
+                }
+            }
+        }
+    }
 }
 
 void test_guarded_covariance_downdate() {
@@ -468,6 +755,9 @@ int main() try {
     test_sigma_basis_and_retry();
     test_subnormal_variance_is_retained();
     test_negative_covariance_adjustment();
+    test_centered_signed_covariance();
+    test_exact_zero_center_mean_weight();
+    test_signed_polynomial_quadrature();
     test_guarded_covariance_downdate();
 } catch (const std::exception& error) {
     std::fprintf(stderr, "UKF test failure: %s\n", error.what());

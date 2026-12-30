@@ -206,6 +206,27 @@ void test_subnormal_disturbance_width() {
           "The positive subnormal width is retained without widening the unreachable axis");
 }
 
+void test_normalized_gain_underflow() {
+    // F=0 gives E=W in exact arithmetic. Both inputs affect only the second
+    // coordinate; its shape is near 2^-26, but its physical radius is 2^934.
+    const Matrix identity = Matrix::Identity(2, 2), zero = Matrix::Zero(2, 2);
+    const DiscreteStateSpace model{zero, zero, identity, zero, 0.1};
+    const Vector w = (Vector(2) << std::ldexp(1.0, 960), std::ldexp(1.0, 934)).finished();
+    Matrix gain = zero;
+    gain(0, 1) = std::ldexp(1.0, -1060);  // rounds to zero after normalization
+    gain(1, 1) = std::ldexp(1.25, -1048); // rounds to one subnormal quantum
+    const TubeLinearMpc mpc(model, identity, identity, identity, 1, -Vector::Ones(2),
+                            Vector::Ones(2), gain, w);
+    check(mpc.preparation_status() == NumericalStatus::success,
+          "Representable physical input support");
+    for (Eigen::Index i = 0; i < gain.rows(); ++i) {
+        const double required = gain(i, 1) * w(1);
+        check(required > 0.0 && mpc.input_margin()(i) >= required &&
+                  mpc.input_margin()(i) < 1.000001 * required,
+              "Underflow in normalized feedback must not flatten the physical input margin");
+    }
+}
+
 void test_undisturbed_equality_and_recovery() {
     const Matrix identity = Matrix::Identity(2, 2);
     const Matrix A = (Matrix(2, 2) << 0.25, 0, 0, 0.5).finished();
@@ -482,6 +503,7 @@ int main() {
     test_transaction_and_reset();
     test_zero_disturbance();
     test_subnormal_disturbance_width();
+    test_normalized_gain_underflow();
     test_undisturbed_equality_and_recovery();
     test_structural_disturbance_reachability();
     test_unstable_undisturbed_mode();

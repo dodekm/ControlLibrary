@@ -230,8 +230,10 @@ TubeGeometry invariant_tube(const DiscreteStateSpace& model, const Matrix& gain,
     std::vector<Matrix> powers;
     TubeGeometry result;
     result.contraction = infinity;
-    const auto accumulate_support = [&](const auto& columns, const auto& errors,
-                                        const auto& bound) {
+    // Evaluate gathered columns once; passing an IndexedView through the products
+    // copies its owning index vector repeatedly in Eigen's product evaluators.
+    const auto accumulate_support = [&](const Matrix& columns, const Matrix& errors,
+                                        const Matrix& bound) {
         powers.emplace_back(columns);
         state_sum = ((1.0 + pad) * (state_sum + bound.rowwise().sum())).eval();
         const Matrix projected = gain_in_shape * columns;
@@ -297,6 +299,33 @@ TubeGeometry invariant_tube(const DiscreteStateSpace& model, const Matrix& gain,
     result.input_support = (result.input_support / tail).eval();
     result.input_support =
         result.input_support.unaryExpr([&](double v) { return physical_support(v, peak, pad); });
+    // A subnormal (or zero) normalized gain can lose far more than a relative
+    // roundoff pad. Its physical support need not be tiny when peak is large.
+    // For affected rows only, enclose K*E with the certified physical state box.
+    for (Eigen::Index row = 0; row < gain.rows(); ++row) {
+        bool needs_box = false;
+        for (Eigen::Index j = 0; j < support_size; ++j) {
+            const auto axis = supported[static_cast<std::size_t>(j)];
+            const auto local = diagonal.empty() ? axis : j;
+            if (gain(row, axis) != 0.0 &&
+                std::abs(gain_in_shape(row, local)) < std::numeric_limits<double>::min()) {
+                needs_box = true;
+                break;
+            }
+        }
+        if (needs_box) {
+            double bound = 0.0;
+            for (const auto axis : supported) {
+                const double coefficient = std::abs(gain(row, axis));
+                const double radius = result.state_support(axis);
+                if (coefficient != 0.0 && radius != 0.0) {
+                    const double term = std::nextafter(coefficient * radius, infinity);
+                    bound = std::nextafter(bound + term, infinity);
+                }
+            }
+            result.input_support(row) = bound;
+        }
+    }
     if (support_size == n) {
         result.generators.resize(n, n * result.terms);
         for (Eigen::Index i = 0; i < result.terms; ++i) {

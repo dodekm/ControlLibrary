@@ -30,8 +30,14 @@ over \(z=[x;u;y]\), subject to componentwise bounds on all three and
 
 The explicit output variable keeps the Hessian diagonal and avoids inverting
 \(I-A\), which may be singular, e.g. for an integrator. The model must have
-at least one input and output. Pass the diagonal entries, not their square
-roots. At least one output weight must be positive. Empty input weights mean
+at least one output. An autonomous model may have zero input columns in
+`B` and `D`; the equilibrium constraint is then \((I-A)x=d_x\), with no
+input penalty or input bounds/preferences, and a successful target contains
+an empty input vector. Nearest and exact reference modes and the original
+physical equation verification apply unchanged; an incompatible reference
+may be certified infeasible or remain unresolved at the QP iteration limit,
+never a verified target on failure. Pass the diagonal entries,
+not their square roots. At least one output weight must be positive. Empty input weights mean
 no input penalty. Empty offsets and preferred inputs mean zero. Each empty
 bound vector omits that side; individual bounds may use negative infinity
 for a lower limit or positive infinity for an upper limit.
@@ -111,8 +117,16 @@ negative weights or reversed bounds raise `std::invalid_argument`. A target
 is present only after QP success. Small numerical deviations from state and
 input boxes are projected back into those boxes; the physical equations and
 output limits are rechecked componentwise with the solver's absolute plus
-relative tolerances. Output is recomputed, **not clipped**. The equilibrium
-residual and physical output tracking error are infinity norms. The latter
+relative tolerances. Ordinary physical sums are guarded by a conservative roundoff bound on the
+absolute tolerance scale and on each acceptance boundary. Uncertain ranges,
+near-boundary decisions and substantially cancelling returned outputs use
+signed exact binary sums of the original represented products. In particular, the balance is
+expanded as `x-A*x-B*u-state_offset`, rather than treating a rounded
+`I-A` as exact, and output terms and the compared target are accumulated
+before rounding. This keeps small physical defects after large cancelling
+products and prevents a rounded tie from masking an output-box violation.
+Output is recomputed, **not clipped**. The equilibrium residual and physical
+output tracking error are infinity norms. The latter
 may be large for a successful nearest-mode solve. This post-check verifies
 physical feasibility to tolerance, not a new optimality certificate.
 
@@ -145,3 +159,8 @@ optimize the target and the transient trajectory jointly.
 - `tests/test_steady_state_target.cpp` checks an analytic projection sweep,
   input allocation, singular \(I-A\), coupled constraints with feedthrough,
   a constrained thermal closed loop, invalid data and failure paths.
+
+The physical-certificate regressions include fixed targets with `H+1-H` for
+`H=2^60`: false exact output and balance targets are rejected, while the
+valid cancelling physical balance is accepted. These checks do not change
+the prepared QP solver or turn its unresolved statuses into infeasibility proofs.

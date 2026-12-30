@@ -3,6 +3,7 @@
 #include "robotics_detail.hpp"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -24,34 +25,71 @@ void validate_transform(const Eigen::Isometry3d& transform, const char* message)
             message);
 }
 
+// A cached column stores three consecutive world-frame displacement pieces
+// (joint motion, child offset, and next parent/tool offset), followed by the
+// world-frame joint axis. Keep the pieces separate from absolute positions
+// so a large common base translation cannot erase a genuine lever arm.
+constexpr Eigen::Index segment_rows = 12;
+
 Eigen::Isometry3d evaluate_chain(const SerialChain& chain, const Vector& configuration,
-                                 Matrix* joint_frames = nullptr) {
+                                 Matrix* joint_segments = nullptr) {
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
     for (Eigen::Index i = 0; i < chain.dof(); ++i) {
         const auto& joint = chain.joints[static_cast<std::size_t>(i)];
-        pose = pose * joint.parent_to_joint;
-        if (joint_frames) {
-            joint_frames->block<3, 1>(0, i) = pose.translation();
-            joint_frames->block<3, 1>(3, i) = pose.linear() * joint.axis;
+        if (joint_segments && i > 0) {
+            joint_segments->block<3, 1>(6, i - 1).noalias() =
+                pose.linear() * joint.parent_to_joint.translation();
         }
-        pose = pose * detail::joint_motion(joint, configuration(i)) * joint.joint_to_child;
+        pose = pose * joint.parent_to_joint;
+        const auto motion = detail::joint_motion(joint, configuration(i));
+        if (joint_segments) {
+            joint_segments->block<3, 1>(9, i).noalias() = pose.linear() * joint.axis;
+            joint_segments->block<3, 1>(0, i).noalias() =
+                pose.linear() * motion.translation();
+        }
+        pose = pose * motion;
+        if (joint_segments) {
+            joint_segments->block<3, 1>(3, i).noalias() =
+                pose.linear() * joint.joint_to_child.translation();
+        }
+        pose = pose * joint.joint_to_child;
+    }
+    if (joint_segments && chain.dof() != 0) {
+        joint_segments->block<3, 1>(6, chain.dof() - 1).noalias() =
+            pose.linear() * chain.tool_transform.translation();
     }
     return pose * chain.tool_transform;
 }
 
-void assemble_geometric_jacobian(const SerialChain& chain, const Eigen::Vector3d& tool_origin,
-                                 Matrix& jacobian) {
-    for (Eigen::Index i = 0; i < chain.dof(); ++i) {
+Matrix assemble_geometric_jacobian(const SerialChain& chain, const Matrix& segments) {
+    Matrix jacobian(6, chain.dof());
+    Eigen::Vector3d sum = Eigen::Vector3d::Zero(), correction = Eigen::Vector3d::Zero();
+    const auto accumulate = [&](const Eigen::Vector3d& displacement) {
+        // Neumaier compensation also keeps a short downstream offset when
+        // earlier large link displacements cancel in the lever arm.
+        for (Eigen::Index k = 0; k < 3; ++k) {
+            const double before = sum(k), term = displacement(k), next = before + term;
+            correction(k) += std::abs(before) >= std::abs(term) ? (before - next) + term
+                                                               : (term - next) + before;
+            sum(k) = next;
+        }
+    };
+    for (Eigen::Index i = chain.dof(); i-- > 0;) {
         const auto& joint = chain.joints[static_cast<std::size_t>(i)];
-        const Eigen::Vector3d axis = jacobian.block<3, 1>(3, i);
-        auto linear = jacobian.block<3, 1>(0, i);
+        accumulate(segments.block<3, 1>(6, i));
+        accumulate(segments.block<3, 1>(3, i));
+        accumulate(segments.block<3, 1>(0, i));
+        const Eigen::Vector3d axis = segments.block<3, 1>(9, i);
+        const Eigen::Vector3d lever = sum + correction;
         if (joint.type == JointType::revolute) {
-            linear = axis.cross(tool_origin - linear);
+            jacobian.block<3, 1>(0, i) = axis.cross(lever);
+            jacobian.block<3, 1>(3, i) = axis;
         } else {
-            linear = axis;
+            jacobian.block<3, 1>(0, i) = axis;
             jacobian.block<3, 1>(3, i).setZero();
         }
     }
+    return jacobian;
 }
 
 Eigen::Vector3d rotation_error(const Eigen::Matrix3d& target, const Eigen::Matrix3d& current) {
@@ -98,10 +136,9 @@ Eigen::Isometry3d forward_kinematics(const SerialChain& chain, const Vector& con
 
 Matrix geometric_jacobian_base(const SerialChain& chain, const Vector& configuration) {
     validate_configuration(chain, configuration);
-    Matrix jacobian(6, chain.dof());
-    const auto pose = evaluate_chain(chain, configuration, &jacobian);
-    assemble_geometric_jacobian(chain, pose.translation(), jacobian);
-    return jacobian;
+    Matrix segments(segment_rows, chain.dof());
+    (void)evaluate_chain(chain, configuration, &segments);
+    return assemble_geometric_jacobian(chain, segments);
 }
 
 InverseKinematicsResult inverse_kinematics(const SerialChain& chain,
@@ -116,20 +153,46 @@ InverseKinematicsResult inverse_kinematics(const SerialChain& chain,
     require(options.pose_tolerance > 0 && std::isfinite(options.pose_tolerance),
             "Pose tolerance must be finite and positive");
 
+    if (chain.dof() == 0) {
+        // The fixed tool is the only possible configuration. There is no
+        // variable or gradient to optimize, but still validate the supplied
+        // optimizer settings, just as on the positive-dimensional path.
+        const auto& solver = options.optimizer;
+        const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
+        require(solver.max_iterations >= 1 && positive(solver.gradient_tolerance) &&
+                    positive(solver.step_tolerance) && positive(solver.initial_damping) &&
+                    positive(solver.difference_step),
+                "Invalid nonlinear least-squares problem or options");
+        const auto& pose = chain.tool_transform;
+        const Eigen::Vector3d translation = target.translation() - pose.translation();
+        // A difference of finite translations can overflow. Its norm
+        // is then genuinely unrepresentable, not an indeterminate NaN.
+        const double position_error = translation.allFinite()
+                                          ? std::hypot(translation.x(), translation.y(), translation.z())
+                                          : std::numeric_limits<double>::infinity();
+        const double orientation_error = rotation_error(target.linear(), pose.linear()).norm();
+        const NumericalStatus status =
+            !std::isfinite(position_error) || !std::isfinite(orientation_error)
+                ? NumericalStatus::numerical_failure
+                : position_error <= options.pose_tolerance && orientation_error <= options.pose_tolerance
+                      ? NumericalStatus::success
+                      : NumericalStatus::tolerance_not_met;
+        return {initial, status, 0, position_error, orientation_error};
+    }
+
     // The optimizer evaluates the residual before requesting its Jacobian.
-    // Save joint frames during that traversal and only assemble the Jacobian
+    // Save relative joint segments during that traversal and only assemble the Jacobian
     // when it is needed. A rejected trial can leave a different point cached.
     Vector cached_configuration;
-    Matrix joint_frames(6, chain.dof());
-    Eigen::Vector3d tool_origin, translation_error, angular_error;
+    Matrix joint_segments(segment_rows, chain.dof());
+    Eigen::Vector3d translation_error, angular_error;
     const auto matches = [&](const Vector& configuration) {
         return cached_configuration.size() == configuration.size() &&
                (cached_configuration.array() == configuration.array()).all();
     };
     const auto refresh = [&](const Vector& configuration) {
-        const auto pose = evaluate_chain(chain, configuration, &joint_frames);
-        tool_origin = pose.translation();
-        translation_error = target.translation() - tool_origin;
+        const auto pose = evaluate_chain(chain, configuration, &joint_segments);
+        translation_error = target.translation() - pose.translation();
         angular_error = rotation_error(target.linear(), pose.linear());
         cached_configuration = configuration;
     };
@@ -145,8 +208,7 @@ InverseKinematicsResult inverse_kinematics(const SerialChain& chain,
             if (!matches(configuration)) {
                 refresh(configuration);
             }
-            Matrix jacobian = joint_frames;
-            assemble_geometric_jacobian(chain, tool_origin, jacobian);
+            Matrix jacobian = assemble_geometric_jacobian(chain, joint_segments);
             jacobian.topRows<3>() *= -options.position_weight;
             // Under a base-frame rotation, target * current^T is perturbed on the right.
             jacobian.bottomRows<3>() = (-options.orientation_weight *

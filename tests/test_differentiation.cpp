@@ -177,6 +177,112 @@ void test_finite_difference_range() {
     check(invalid_derivative, "Reject a true derivative outside the floating-point range");
 }
 
+void test_asymmetric_finite_differences() {
+    DifferentiationOptions options;
+    options.relative_step = 0x1p-60;
+    for (double center : {1.0, -1.0, 0x1p500, -0x1p500, 0x1p-500, -0x1p-500}) {
+        const double scale = std::abs(center);
+        options.scales = one(scale);
+        const Vector point = one(center);
+        std::vector<double> probes;
+        const auto generic = evaluate_central_jacobian(
+            [&](const Vector& x) {
+                probes.push_back(x(0));
+                const double z = (x(0) - center) / scale;
+                return (Vector(3) << 0x1p100 * z * z, 3.0 * z + 0x1p53 * z * z,
+                        8.0 * z).finished();
+            }, point, options);
+        const Vector expected = (Vector(3) << 0.0, 3.0 / scale, 8.0 / scale).finished();
+        check(generic.jacobian.col(0) == expected,
+              "Nonuniform probes recover exact quadratic extrema and linear slopes");
+        check(generic.value == Vector::Zero(3) &&
+                  probes == std::vector<double>{center,
+                      std::nextafter(center, -std::numeric_limits<double>::infinity()),
+                      std::nextafter(center, std::numeric_limits<double>::infinity())},
+              "Nonuniform correction preserves original endpoints and callback count");
+    }
+
+    // The asymmetric distance ratio is 4/5 here, not a binary fraction.
+    // Merely using a rounded ratio with FMA leaves a spurious huge slope.
+    for (double center : {1.0, -1.0}) {
+        options.relative_step = 0x1.4p-51;
+        options.scales = one(1.0);
+        const auto unequal = evaluate_central_jacobian(
+            [=](const Vector& x) {
+                const double z = x(0) - center;
+                return one(0x1p500 * z * z);
+            }, one(center), options);
+        check(unequal.jacobian(0, 0) == 0.0,
+              "Compensated cross-products preserve exact non-dyadic distance cancellation");
+    }
+
+    options.relative_step = 0x1p-60;
+    options.scales = Vector::Ones(3);
+    constexpr double time = 0.25;
+    const TimedOperatingPoint timed_point{time, one(1.0), one(-1.0), one(1.0)};
+    std::vector<Vector> timed_probes;
+    const DifferentiableModelMap timed_map{
+        [&](double t, const Vector& x, const Vector& u, const Vector& p) {
+            check(t == time, "Timed nonuniform differentiation holds time fixed");
+            timed_probes.push_back((Vector(3) << x(0), u(0), p(0)).finished());
+            const double a = x(0) - 1.0;
+            const double b = u(0) + 1.0;
+            const double c = p(0) - 1.0;
+            return (Vector(3) << 0x1p100 * a * a, 3.0 * b + 0x1p53 * b * b,
+                    7.0 * c + 0x1p53 * c * c).finished();
+        }, {}, {}};
+    const auto timed = evaluate_model_jacobian(timed_map, timed_point, options);
+    check(timed.jacobian.state.col(0) == Vector::Zero(3) &&
+              timed.jacobian.input.col(0) == (Vector(3) << 0, 3, 0).finished() &&
+              timed.jacobian.parameters.col(0) == (Vector(3) << 0, 0, 7).finished(),
+          "Nonuniform correction applies independently to timed x/u/p blocks");
+    const Vector original = (Vector(3) << 1.0, -1.0, 1.0).finished();
+    check(timed_probes.size() == 7 && timed_probes.front() == original,
+          "Timed nonuniform correction requires no extra probes");
+    for (Eigen::Index j = 0; j < 3; ++j) {
+        Vector left = original, right = original;
+        left(j) = std::nextafter(original(j), -std::numeric_limits<double>::infinity());
+        right(j) = std::nextafter(original(j), std::numeric_limits<double>::infinity());
+        check(timed_probes[1 + 2 * j] == left && timed_probes[2 + 2 * j] == right,
+              "Timed nonuniform correction does not change endpoints or held coordinates");
+    }
+
+    options.scales.resize(0);
+    const auto quantized = evaluate_central_jacobian(
+        [](const Vector& x) { return one(1.5 + (x(0) - 1.0)); }, one(1.0), options);
+    // The true slope is 1, but the left sample rounds to the nominal value.
+    // An unguarded quadratic fit would return 1/3 instead of the secant 2/3.
+    check(quantized.jacobian(0, 0) == 2.0 / 3.0,
+          "Quantized linear samples retain the more accurate secant");
+
+    const auto symmetric = evaluate_central_jacobian(
+        [](const Vector& x) {
+            const double z = x(0) - 1.5;
+            return one(3.0 * z + 0x1p53 * z * z);
+        }, one(1.5), options);
+    check(symmetric.jacobian(0, 0) == 3.0, "Symmetric probes retain the original secant");
+
+    constexpr double large_center = 0x1p1023;
+    const double max = std::numeric_limits<double>::max();
+    const auto wide_numerator = evaluate_central_jacobian(
+        [=](const Vector& x) {
+            const double z = (x(0) - large_center) / 0x1p970;
+            return one(max * (1.0 + z - z * z));
+        }, one(large_center), options);
+    check(wide_numerator.jacobian(0, 0) == max / 0x1p970,
+          "Nonuniform correction scales overflowing one-sided differences");
+
+    const auto unresolvable = evaluate_central_jacobian(
+        [](const Vector& x) {
+            const double z = (x(0) - 1.0) / 0x1p-53;
+            // Constant-offset parabola with equal endpoint values. Its
+            // one-sided slopes cannot be represented in double precision.
+            return one(0x1p1022 * (1.0 + z - z * z));
+        }, one(1.0), options);
+    check(unresolvable.jacobian(0, 0) == 0.0,
+          "Unrepresentable one-sided slopes retain the existing finite secant");
+}
+
 void test_timed_linearization() {
     const auto dynamics = make_automatic_model_map(QuadraticDynamics{});
     const auto output = make_automatic_model_map(FeedthroughOutput{});
@@ -281,5 +387,6 @@ void test_timed_linearization() {
 int main() {
     test_derivative_sources();
     test_finite_difference_range();
+    test_asymmetric_finite_differences();
     test_timed_linearization();
 }

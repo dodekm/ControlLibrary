@@ -9,7 +9,7 @@
 
 namespace control_library {
 
-/// Running cost `x'*Q*x + 2*x'*N*u + u'*R*u`.
+/// Running cost `x^T Q x + 2 x^T N u + u^T R u`.
 struct ContinuousQuadraticCost {
     Matrix Q; ///< State weight.
     Matrix N; ///< State-input cross weight.
@@ -24,7 +24,7 @@ struct DiscreteQuadraticCost {
 
 /** @brief Integrate continuous white process noise over a sample interval.
  *  @param model Continuous linear model providing the state dynamics A.
- *  @param spectral_density State-space intensity satisfying `E[dw*dw'] = spectral_density*dt`.
+ *  @param spectral_density State-space intensity satisfying `E[dw dw^T] = spectral_density * dt`.
  *  @param sample_time Finite positive interval in seconds.
  *  @return Covariance of the sampled state increment under `dx = A*x*dt + dw`.
  *  @note Supply a symmetric positive semidefinite intensity in units of state covariance per second.

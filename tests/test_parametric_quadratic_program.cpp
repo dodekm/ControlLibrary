@@ -447,6 +447,54 @@ void test_constraint_and_objective_scaling() {
             "Changing positive objective and constraint units preserves the primal law");
 }
 
+void test_heterogeneous_curvature_dual_certificate() {
+    // The true solution is independent in the two coordinates. A large
+    // curvature in x0 must not enable an incorrect active bound in x1.
+    for (double stiffness : {1e8, 1e10, 1e12, 1e14}) {
+        Matrix H = Matrix::Identity(2, 2);
+        H(0, 0) = stiffness;
+        for (double row_scale : {0.01, 1., 100.}) {
+            Matrix A = (Matrix(3, 2) << -1., 0., 0., -row_scale, 0., row_scale).finished();
+            Vector b(3);
+            b << -1., 0., row_scale;
+            for (Eigen::Index p : {0, 1, 2}) {
+                Matrix G = Matrix::Zero(2, p);
+                if (p) G(1, 0) = -1.;
+                if (p == 2) G(1, 1) = -.5;
+                const Vector g = (Vector(2) << 0., p ? 0. : -2.).finished();
+                const ExplicitParametricQuadraticProgram policy(
+                    {H, g, G, A, b, Matrix::Zero(3, p)});
+                require(policy.preparation_status() == NumericalStatus::success,
+                        "Mixed-scale box preparation");
+                for (double requested : {-2., 0., .25, 1., 2.}) {
+                    if (p == 0 && requested != 2.) continue;
+                    Vector parameter = Vector::Zero(p);
+                    if (p) parameter(0) = requested;
+                    if (p == 2) {
+                        parameter(0) -= .5;
+                        parameter(1) = 1.;
+                    }
+                    const auto result = policy.evaluate(parameter);
+                    require(result.status == NumericalStatus::success &&
+                                result.region_index.has_value(),
+                            "Heterogeneous box optimum must be verified");
+                    const double x1 = std::clamp(requested, 0., 1.);
+                    const Vector reference = (Vector(2) << 1., x1).finished();
+                    Vector dual_reference(3);
+                    dual_reference << stiffness, std::max(0., -requested) / row_scale,
+                                      std::max(0., requested - 1.) / row_scale;
+                    require((result.primal - reference).lpNorm<Eigen::Infinity>() < 1e-8 &&
+                                (result.multipliers.array() >= 0.).all() &&
+                                std::abs(result.multipliers(0) / stiffness - 1.) < 1e-8 &&
+                                ((result.multipliers - dual_reference).tail(2) * row_scale)
+                                        .lpNorm<Eigen::Infinity>() < 1e-8,
+                            "Large unrelated curvature must not hide an incorrect active bound");
+                }
+            }
+        }
+    }
+}
+
 void test_empty_scalar_region() {
     const Matrix upper_rows = Matrix::Ones(2, 1);
     const Vector bounds = Eigen::Vector2d(1., 2.);
@@ -688,6 +736,7 @@ int main() {
     test_degenerate_rows_and_coverage_status();
     test_zero_constraints_and_invalid_data();
     test_constraint_and_objective_scaling();
+    test_heterogeneous_curvature_dual_certificate();
     test_empty_scalar_region();
     test_repeated_box_projection_across_every_region();
     test_shared_boundary_order();

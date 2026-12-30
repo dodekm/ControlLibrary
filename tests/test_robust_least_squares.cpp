@@ -1,9 +1,13 @@
 #include <control_library/robust_least_squares.hpp>
+#include <control_library/differentiation.hpp>
+#include <control_library/ode.hpp>
 
 #include <Eigen/Cholesky>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 using namespace control_library;
 
@@ -55,23 +59,59 @@ void outlier_case() {
 }
 
 void unchanged_residual() {
-    const LeastSquaresProblem problem{
-        [](const Vector& x) -> Vector { return Eigen::Vector2d(1e9, x(0) - 2.); },
-        [](const Vector&) -> Matrix { return Eigen::Vector2d(0., 1.); }};
+    // At default gradient tolerance, the old global residual norm hid the
+    // nonzero derivative of x-2 behind this exactly inactive observation.
+    // Test both losses, analytical and numerical Jacobians, and both row orders.
     for (auto loss : {RobustLoss::squared, RobustLoss::huber}) {
-        RobustLeastSquaresOptions options;
-        options.loss = loss;
-        // Stationarity is relative to the initial weighted norm.
-        options.solver.gradient_tolerance = 1e-18;
-        const auto fit = robust_nonlinear_least_squares(problem, Vector::Zero(1), options);
-        require(fit.status == NumericalStatus::success && std::abs(fit.solution(0) - 2.) < 1e-9,
-                "A constant residual must not mask a reduction in a fitted observation");
-        const double expected = loss == RobustLoss::squared
-                                    ? 5e17
-                                    : options.huber_delta * (1e9 - 0.5 * options.huber_delta);
-        require(std::abs(fit.objective - expected) <= 1e-14 * expected,
-                "Report the original objective including the unchanged residual");
+        for (double offset : {1e9, 1e20, 1e150}) {
+            for (bool analytical : {false, true}) {
+                for (bool reverse : {false, true}) {
+                    LeastSquaresProblem problem;
+                    problem.residual = [offset, reverse](const Vector& x) -> Vector {
+                        return reverse ? Eigen::Vector2d(x(0) - 2.0, offset)
+                                       : Eigen::Vector2d(offset, x(0) - 2.0);
+                    };
+                    if (analytical)
+                        problem.jacobian = [reverse](const Vector&) -> Matrix {
+                            return reverse ? Eigen::Vector2d(1.0, 0.0)
+                                           : Eigen::Vector2d(0.0, 1.0);
+                        };
+                    RobustLeastSquaresOptions options;
+                    options.loss = loss;
+                    const auto fit =
+                        robust_nonlinear_least_squares(problem, Vector::Zero(1), options);
+                    require(fit.status == NumericalStatus::success && fit.iterations > 0 &&
+                                std::abs(fit.solution(0) - 2.0) < 1e-8 &&
+                                fit.gradient_norm <= options.solver.gradient_tolerance,
+                            "Exactly inactive residual must not mask fitted gradient at default tolerance");
+                    const double expected = loss == RobustLoss::squared
+                                                ? 0.5 * offset * offset
+                                                : options.huber_delta *
+                                                      (offset - 0.5 * options.huber_delta);
+                    require(std::abs(fit.objective - expected) <= 1e-14 * expected,
+                            "Report original objective including the unchanged residual");
+                }
+            }
+        }
     }
+
+    // Multiple parameters, with a wholly inactive row and an ordinary,
+    // identified active block. The correction must not change its solution.
+    const LeastSquaresProblem multiple{
+        [](const Vector& x) -> Vector {
+            return Eigen::Vector3d(1e130, x(0) - 1.0, 2.0 * x(1) + 3.0);
+        },
+        [](const Vector&) -> Matrix {
+            Matrix j = Matrix::Zero(3, 2);
+            j(1, 0) = 1.0;
+            j(2, 1) = 2.0;
+            return j;
+        }};
+    const auto fit = robust_nonlinear_least_squares(multiple, Vector::Zero(2));
+    require(fit.status == NumericalStatus::success && fit.iterations > 0 &&
+                (fit.solution - Eigen::Vector2d(1.0, -1.5)).norm() < 1e-8 &&
+                fit.rank == 2,
+            "Inactive row does not distort active multivariable convergence");
 }
 
 void overflowing_raw_gradient() {
@@ -278,6 +318,318 @@ void invariant_scale_and_physical_nullspace() {
             "Uncertainty must use the nullspace in physical coordinates");
 }
 
+void consistent_scaled_physical_parameters() {
+    struct ScaleCase {
+        double initial;
+        double scale;
+        double sensitivity;
+        bool analytic_only;
+    };
+    // These coordinates do not round-trip exactly through x/scale and scale*z.
+    // Include ordinary rounding, underflow of the scaled coordinate, and
+    // overflow of the reconstructed physical product despite a finite z.
+    const std::vector<ScaleCase> cases{
+        {0.1, 2.9, 1e16, false},
+        {-0.1, 2.9, 1e16, false},
+        {std::numeric_limits<double>::denorm_min(), 2.0, 1.0, false},
+        {std::numeric_limits<double>::min(), 0x1p100, 1.0, false},
+        {std::numeric_limits<double>::max(), 3.0, 0x1p-1023, true},
+        {-std::numeric_limits<double>::max(), 1.3, 0x1p-1023, true}};
+    for (const auto& test : cases) {
+        for (bool analytical : {true, false}) {
+            if (test.analytic_only && !analytical) {
+                continue; // An upper probe at max() need not be representable.
+            }
+            std::vector<double> residual_points, jacobian_points;
+            LeastSquaresProblem problem{
+                [&](const Vector& x) -> Vector {
+                    residual_points.push_back(x(0));
+                    return Vector::Constant(1, test.sensitivity * (x(0) - test.initial));
+                }, {}};
+            if (analytical) {
+                problem.jacobian = [&](const Vector& x) -> Matrix {
+                    jacobian_points.push_back(x(0));
+                    return Matrix::Constant(1, 1, test.sensitivity);
+                };
+            }
+            RobustLeastSquaresOptions options;
+            options.parameter_scale = Vector::Constant(1, test.scale);
+            options.estimate_residual_variance = false;
+            const auto result =
+                robust_nonlinear_least_squares(problem, Vector::Constant(1, test.initial),
+                                              options);
+            require(result.status == NumericalStatus::success && result.iterations == 0 &&
+                        result.solution(0) == test.initial && result.objective == 0.0 &&
+                        result.gradient_norm == 0.0,
+                    "An exact physical optimum survives scaled-coordinate roundoff");
+            require(residual_points.front() == test.initial,
+                    "The initial residual must be evaluated at the supplied physical point");
+            if (analytical) {
+                require(jacobian_points == std::vector<double>{test.initial},
+                        "The analytical Jacobian uses the same physical point as the residual");
+            } else {
+                const double z = test.initial / test.scale;
+                const double offset = test.scale * z == test.initial
+                                          ? 0.0 : std::fma(-test.scale, z, test.initial);
+                const double step = options.solver.difference_step * std::max(1.0, std::abs(z));
+                double left = z - step, right = z + step;
+                if (left == z)
+                    left = std::nextafter(z, -std::numeric_limits<double>::infinity());
+                if (right == z)
+                    right = std::nextafter(z, std::numeric_limits<double>::infinity());
+                const auto physical = [&](double q) {
+                    return offset == 0.0 ? test.scale * q : std::fma(test.scale, q, offset);
+                };
+                require(residual_points == std::vector<double>{test.initial, physical(left), physical(right)},
+                        "The numerical Jacobian reuses the initial physical value and exact probe mapping");
+            }
+        }
+    }
+
+    // After an accepted step, recompute the loss independently at the reported
+    // physical point, including when terminating before convergence.
+    for (bool analytical : {true, false}) {
+        std::vector<double> residual_points, jacobian_points;
+        const auto residual = [](double x) { return 16.0 * (x - 0.4); };
+        LeastSquaresProblem problem{
+            [&](const Vector& x) -> Vector {
+                residual_points.push_back(x(0));
+                return Vector::Constant(1, residual(x(0)));
+            }, {}};
+        if (analytical) {
+            problem.jacobian = [&](const Vector& x) -> Matrix {
+                jacobian_points.push_back(x(0));
+                return Matrix::Constant(1, 1, 16.0);
+            };
+        }
+        RobustLeastSquaresOptions options;
+        options.parameter_scale = Vector::Constant(1, 2.9);
+        options.solver.max_iterations = 1;
+        const auto partial = robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.1),
+                                                             options);
+        const double r = residual(partial.solution(0));
+        require(partial.status == NumericalStatus::max_iterations && partial.iterations == 1 &&
+                    partial.solution(0) != 0.1 && partial.objective == 0.5 * (r * r) &&
+                    partial.objective < 0.5 * std::pow(residual(0.1), 2),
+                "The reported loss and physical accepted iterate are consistent");
+        for (double point : jacobian_points) {
+            require(std::find(residual_points.begin(), residual_points.end(), point) !=
+                        residual_points.end(),
+                    "Each analytical Jacobian uses a point where its residual was evaluated");
+        }
+
+        options.solver.max_iterations = 150;
+        const auto complete = robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.1),
+                                                              options);
+        require(complete.status == NumericalStatus::success &&
+                    std::abs(complete.solution(0) - 0.4) < 1e-8,
+                "The corrected affine coordinates retain the known nonstationary linear fit");
+    }
+}
+
+void rejected_trial_reuses_robust_linearization() {
+    const auto residual = [](double x) { return x * x - 1.0; };
+    for (auto loss : {RobustLoss::squared, RobustLoss::huber}) {
+        for (bool analytical : {true, false}) {
+            int residual_calls = 0;
+            std::vector<double> jacobian_points;
+            LeastSquaresProblem problem{
+                [&](const Vector& x) -> Vector {
+                    ++residual_calls;
+                    return Vector::Constant(1, residual(x(0)));
+                }, {}};
+            if (analytical) {
+                problem.jacobian = [&](const Vector& x) -> Matrix {
+                    jacobian_points.push_back(x(0));
+                    return Matrix::Constant(1, 1, 2.0 * x(0));
+                };
+            }
+            RobustLeastSquaresOptions options;
+            options.loss = loss;
+            options.huber_delta = 0.1;
+            options.estimate_residual_variance = false;
+            const auto expected_loss = [&](double x) {
+                const double r = std::abs(residual(x));
+                return loss == RobustLoss::huber && r > options.huber_delta
+                           ? options.huber_delta * (r - 0.5 * options.huber_delta)
+                           : 0.5 * r * r;
+            };
+            const auto check_uncertainty = [&](const RobustLeastSquaresResult& result) {
+                const double x = result.solution(0);
+                const double r = std::abs(residual(x));
+                const double weight = loss == RobustLoss::huber && r > options.huber_delta
+                                          ? std::sqrt(options.huber_delta / r)
+                                          : 1.0;
+                const double expected_error = 1.0 / (2.0 * std::abs(x) * weight);
+                require(result.rank == 1 && result.standard_errors.size() == 1 &&
+                            std::abs(result.standard_errors(0) / expected_error - 1.0) < 1e-8 &&
+                            std::abs(result.parameter_covariance(0, 0) /
+                                         (expected_error * expected_error) - 1.0) < 2e-8,
+                        "Uncertainty uses derivatives and robust weights at the returned point");
+                require(std::abs(result.objective - expected_loss(x)) < 1e-14,
+                        "The reported objective belongs to the last accepted point");
+            };
+
+            // Starting very close to the zero slope generates a huge rejected
+            // trial. At the one-attempt limit the accepted point is unchanged.
+            options.solver.max_iterations = 1;
+            const auto rejected =
+                robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.01), options);
+            require(rejected.status == NumericalStatus::max_iterations && rejected.iterations == 1 &&
+                        rejected.solution(0) == 0.01 &&
+                        std::abs(rejected.gradient_norm - 1.0) < 1e-14,
+                    "A rejected trial retains the original point and attempt budget");
+            check_uncertainty(rejected);
+            require(analytical ? (residual_calls == 2 && jacobian_points == std::vector<double>{0.01})
+                               : residual_calls == 4,
+                    "A rejected trial reuses the nominal residual and does not repeat the physical linearization");
+
+            // In contrast, an accepted trial (and potentially changed Huber
+            // weights) must invalidate the cache before final diagnostics.
+            residual_calls = 0;
+            jacobian_points.clear();
+            const auto accepted =
+                robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.8), options);
+            require(accepted.status == NumericalStatus::max_iterations && accepted.iterations == 1 &&
+                        accepted.solution(0) != 0.8 && accepted.objective < expected_loss(0.8),
+                    "An accepted trial preserves the original one-attempt budget");
+            check_uncertainty(accepted);
+            require(analytical ? (residual_calls == 2 && jacobian_points.size() == 2 &&
+                                   jacobian_points.back() == accepted.solution(0))
+                               : residual_calls == 6,
+                    "An accepted iteration refreshes its final Jacobian without a duplicate residual");
+
+            // The complete solve includes multiple damping retries and
+            // accepted steps. Keep the final point, rank and loss accurate.
+            residual_calls = 0;
+            jacobian_points.clear();
+            options.solver.max_iterations = 150;
+            const auto fit =
+                robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.01), options);
+            require(fit.status == NumericalStatus::success && fit.iterations > 1 &&
+                        std::abs(fit.solution(0) - 1.0) < 1e-8 && fit.objective < 1e-15,
+                    "Caching rejected nonlinear trials preserves the converged root");
+            check_uncertainty(fit);
+            if (analytical) {
+                require(jacobian_points.back() == fit.solution(0) &&
+                            jacobian_points.size() < static_cast<std::size_t>(fit.iterations + 1) &&
+                            residual_calls == fit.iterations + 1,
+                        "Analytic linearizations are reduced without changing attempted trials");
+                for (std::size_t k = 1; k < jacobian_points.size(); ++k) {
+                    require(jacobian_points[k] != jacobian_points[k - 1],
+                            "Repeated rejected evaluations need no duplicate Jacobian");
+                }
+            } else {
+                // Initial residual, one trial residual per attempt, and two
+                // probes for each one-dimensional central Jacobian. Every
+                // accepted nominal residual is already available.
+                const int derivative_calls = residual_calls - 1 - fit.iterations;
+                require(derivative_calls > 0 && derivative_calls % 2 == 0 &&
+                            derivative_calls / 2 < fit.iterations + 1,
+                        "Numerical linearizations are reduced on rejected trials");
+            }
+        }
+    }
+}
+
+void cached_numerical_residual_paths() {
+    // Unequal rounded probes require the actual nominal residual to recover
+    // this exact quadratic extremum. It must not be evaluated again or lost
+    // when the optimizer has already accepted the point.
+    for (double center : {1.0, -1.0}) {
+        for (auto loss : {RobustLoss::squared, RobustLoss::huber}) {
+            std::vector<double> points;
+            const LeastSquaresProblem problem{
+                [&](const Vector& x) {
+                    points.push_back(x(0));
+                    const double z = x(0) - center;
+                    return Vector::Constant(1, 1.0 + 0x1p106 * z * z);
+                }, {}};
+            RobustLeastSquaresOptions options;
+            options.loss = loss;
+            options.huber_delta = 0.1;
+            options.estimate_residual_variance = false;
+            options.solver.difference_step = 0x1p-60;
+            const auto result = robust_nonlinear_least_squares(problem, Vector::Constant(1, center), options);
+            require(result.status == NumericalStatus::success && result.iterations == 0 &&
+                        result.solution(0) == center && result.gradient_norm == 0.0 && result.rank == 0 &&
+                        result.parameter_covariance(0, 0) == 0.0 && std::isinf(result.standard_errors(0)),
+                    "Cached nominal residual retains the guarded exact asymmetric quadratic derivative");
+            require(points == std::vector<double>{center,
+                        std::nextafter(center, -std::numeric_limits<double>::infinity()),
+                        std::nextafter(center, std::numeric_limits<double>::infinity())},
+                    "Robust numerical Jacobian requires only the actual two probes at the accepted point");
+        }
+    }
+
+    // A real dynamic residual requires integration for each physical
+    // parameter. Its closed-form planted trajectory provides an independent
+    // reference, while the callback trace proves that cached accepted points
+    // remain the physical points used by the numerical Jacobian.
+    TimedOdeOptions ode;
+    ode.absolute_tolerance = 1e-12;
+    ode.relative_tolerance = 1e-11;
+    ode.initial_step = ode.maximum_step = 0.03125;
+    ode.minimum_step = 0.0;
+    for (int k = 1; k < 16; ++k)
+        ode.requested_times.push_back(k * 0.125);
+    std::vector<double> points;
+    LeastSquaresProblem problem{
+        [&](const Vector& x) {
+            points.push_back(x(0));
+            const double parameter = x(0);
+            const TimedRhs decay = [parameter](double, const Vector& y) -> Vector {
+                return -parameter * y;
+            };
+            const auto result = integrate_dormand_prince(decay, Vector::Ones(1), 0.0, 2.0, ode);
+            require(result.complete(), "Dynamic residual integration must complete");
+            Vector residual(16);
+            for (int k = 1; k <= 16; ++k) {
+                const double t = k * 0.125;
+                const auto found = std::find(result.times.begin(), result.times.end(), t);
+                require(found != result.times.end(), "Dynamic residual preserves requested samples");
+                residual(k - 1) = result.states[found - result.times.begin()](0) - std::exp(-0.7 * t);
+            }
+            return residual;
+        }, {}};
+    RobustLeastSquaresOptions options;
+    options.loss = RobustLoss::huber;
+    options.huber_delta = 0.1;
+    options.parameter_scale = Vector::Constant(1, 2.9);
+    options.estimate_residual_variance = false;
+    const auto numerical = robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.4), options);
+    const auto numerical_points = points;
+    points.clear();
+    problem.jacobian = [](const Vector& x) {
+        Matrix jacobian(16, 1);
+        for (int k = 1; k <= 16; ++k) {
+            const double t = k * 0.125;
+            jacobian(k - 1, 0) = -t * std::exp(-x(0) * t);
+        }
+        return jacobian;
+    };
+    const auto analytic = robust_nonlinear_least_squares(problem, Vector::Constant(1, 0.4), options);
+    double information = 0.0;
+    for (int k = 1; k <= 16; ++k) {
+        const double t = k * 0.125;
+        information += std::pow(t * std::exp(-0.7 * t), 2);
+    }
+    require(numerical.status == NumericalStatus::success && analytic.status == NumericalStatus::success &&
+                numerical.rank == 1 && analytic.rank == 1 && std::abs(numerical.solution(0) - 0.7) < 1e-8 &&
+                std::abs(numerical.solution(0) - analytic.solution(0)) < 1e-8 &&
+                numerical.objective < 1e-15 && analytic.objective < 1e-15 &&
+                std::abs(numerical.parameter_covariance(0, 0) * information - 1.0) < 1e-7 &&
+                std::abs(numerical.standard_errors(0) / analytic.standard_errors(0) - 1.0) < 1e-7,
+            "Numerical and analytic dynamic residual fit agree in physical solution and uncertainty");
+    require(numerical_points.size() == 3 * static_cast<std::size_t>(numerical.iterations + 1) &&
+                points.size() == static_cast<std::size_t>(analytic.iterations + 1) &&
+                numerical_points.front() == 0.4 && numerical_points[numerical_points.size() - 3] == numerical.solution(0),
+            "Dynamic numerical fit needs one accepted value and two probes per linearization, not a second integration");
+    for (std::size_t i = 0; i < numerical_points.size(); i += 3)
+        require(numerical_points[i + 1] < numerical_points[i] && numerical_points[i + 2] > numerical_points[i],
+                "Dynamic finite differences retain the physical accepted point and probe order");
+}
+
 void scaled_huber_jacobian_paths() {
     constexpr Eigen::Index parameters = 3;
     constexpr Eigen::Index rows = 15;
@@ -407,6 +759,440 @@ void correlated_covariance_whitening() {
             "Correlated GLS result must match independently whitened normal equations");
     require(std::abs(fit.objective - expected_objective) < 2e-12,
             "Correlated GLS objective must match independent whitening");
+    LeastSquaresProblem numerical_problem = problem;
+    numerical_problem.jacobian = {};
+    const auto numerical_fit = robust_nonlinear_least_squares(numerical_problem, Vector::Zero(parameters), options);
+    require(numerical_fit.status == NumericalStatus::success && numerical_fit.rank == parameters &&
+                (numerical_fit.solution - expected).stableNorm() < 2e-8 &&
+                std::abs(numerical_fit.objective - expected_objective) < 2e-12 &&
+                numerical_fit.parameter_covariance.isApprox(fit.parameter_covariance, 1e-8) &&
+                numerical_fit.standard_errors.isApprox(fit.standard_errors, 1e-8),
+            "Cached numerical whitening retains the independently computed GLS result and covariance");
+}
+
+void extreme_whitening_scales() {
+    // Reciprocals of a legal subnormal positive standard deviation can
+    // overflow even when every actual whitened datum is ordinary.
+    constexpr double sigma = 0x1p-1024;
+    for (bool analytical : {false, true}) {
+        for (auto loss : {RobustLoss::squared, RobustLoss::huber}) {
+            LeastSquaresProblem problem;
+            problem.residual = [sigma](const Vector& x) -> Vector {
+                return Vector::Constant(1, sigma * (x(0) - 2.0));
+            };
+            if (analytical)
+                problem.jacobian = [sigma](const Vector&) -> Matrix {
+                    return Matrix::Constant(1, 1, sigma);
+                };
+            RobustLeastSquaresOptions options;
+            options.scale = Vector::Constant(1, sigma);
+            options.loss = loss;
+            options.estimate_residual_variance = false;
+            const auto fit = robust_nonlinear_least_squares(problem, Vector::Zero(1), options);
+            require(fit.status == NumericalStatus::success && fit.iterations > 0 &&
+                        std::abs(fit.solution(0) - 2.0) < 1e-8 && fit.rank == 1 &&
+                        std::abs(fit.standard_errors(0) - 1.0) < 2e-7,
+                    "Representable observation whitening with subnormal positive sigma");
+        }
+    }
+
+    struct Case {
+        int derivative_exp, sigma_exp, scale_exp, target_exp;
+        int expected_parameter_exp;
+    };
+    // These have respectively overflowing intermediate whitened J,
+    // underflowing intermediate whitened J, overflowing combined multiplier,
+    // and underflowing combined multiplier. The actual optimizer-coordinate
+    // analytical Jacobian and physical optimum are finite in every case.
+    for (const Case c : {Case{550, -500, -500, 0, -550},
+                         Case{-600, 600, 1000, 400, 1000},
+                         Case{-600, -600, 600, -100, 500},
+                         Case{600, 600, -600, 400, -200}}) {
+        const double derivative = std::ldexp(1.0, c.derivative_exp);
+        const double target = std::ldexp(1.0, c.target_exp);
+        const LeastSquaresProblem problem{
+            [derivative, target](const Vector& x) -> Vector {
+                return Vector::Constant(1, derivative * x(0) - target);
+            },
+            [derivative](const Vector&) -> Matrix { return Matrix::Constant(1, 1, derivative); }};
+        RobustLeastSquaresOptions options;
+        options.scale = Vector::Constant(1, std::ldexp(1.0, c.sigma_exp));
+        options.parameter_scale = Vector::Constant(1, std::ldexp(1.0, c.scale_exp));
+        options.estimate_residual_variance = false;
+        const auto fit = robust_nonlinear_least_squares(problem, Vector::Zero(1), options);
+        require(fit.status == NumericalStatus::success && fit.iterations > 0 && fit.rank == 1 &&
+                    std::abs(std::ldexp(fit.solution(0), -c.expected_parameter_exp) - 1.0) < 2e-8,
+                "Combined analytical row-column scaling preserves representable exact solution");
+        if (c.derivative_exp == 550)
+            require(fit.standard_errors(0) == 0x1p-1050,
+                    "Physical standard error remains representable despite overflowing whitened derivative");
+        if (c.derivative_exp == -600 && c.sigma_exp == -600)
+            require(std::abs(fit.standard_errors(0) - 1.0) < 1e-13,
+                    "Restored covariance from overflowing combined multiplier");
+    }
+}
+
+void mixed_covariance_units() {
+    constexpr double large = 0x1p300, small = 0x1p-300;
+    const LeastSquaresProblem problem{
+        [large, small](const Vector& x) -> Vector {
+            return Eigen::Vector3d(large * (x(0) - 1.0), small * (x(0) - 2.0),
+                                   small * (x(0) - 4.0));
+        },
+        [large, small](const Vector&) -> Matrix { return Eigen::Vector3d(large, small, small); }};
+    RobustLeastSquaresOptions options;
+    options.estimate_residual_variance = false;
+    options.covariance = Eigen::Vector3d(large * large, small * small, small * small).asDiagonal();
+    options.covariance(1, 2) = options.covariance(2, 1) = 0.5 * small * small;
+    const double center = 15.0 / 7.0;
+    const double a = center - 2.0, b = center - 4.0;
+    const double objective = 0.5 * ((center - 1.0) * (center - 1.0) +
+                                    (a * a - a * b + b * b) / 0.75);
+    for (bool analytical : {false, true}) {
+        LeastSquaresProblem selected = problem;
+        if (!analytical)
+            selected.jacobian = {};
+        const auto fit = robust_nonlinear_least_squares(selected, Vector::Zero(1), options);
+        require(fit.status == NumericalStatus::success && fit.rank == 1 &&
+                    std::abs(fit.solution(0) - center) < 1e-8 &&
+                    std::abs(fit.objective - objective) < 1e-12 &&
+                    std::abs(fit.parameter_covariance(0, 0) - 3.0 / 7.0) < 2e-8,
+                "Mixed physical covariance scales match analytic correlated GLS");
+    }
+
+    for (bool upper : {false, true}) {
+        RobustLeastSquaresOptions invalid = options;
+        if (upper)
+            invalid.covariance(1, 2) = 0.0;
+        else
+            invalid.covariance(2, 1) = 0.0;
+        bool rejected = false;
+        try {
+            (void)robust_nonlinear_least_squares(problem, Vector::Zero(1), invalid);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        require(rejected, "Huge independent channel must not hide small-channel covariance asymmetry");
+    }
+
+    // Diagonal covariance at the smallest positive binary64 variance.
+    const double variance = std::numeric_limits<double>::denorm_min();
+    const double deviation = std::sqrt(variance);
+    const LeastSquaresProblem minimal{
+        [deviation](const Vector& x) -> Vector {
+            return Vector::Constant(1, deviation * (x(0) - 2.0));
+        },
+        [deviation](const Vector&) -> Matrix { return Matrix::Constant(1, 1, deviation); }};
+    options.covariance = Matrix::Constant(1, 1, variance);
+    const auto fit = robust_nonlinear_least_squares(minimal, Vector::Zero(1), options);
+    require(fit.status == NumericalStatus::success && std::abs(fit.solution(0)-2.0) < 1e-8 &&
+                fit.rank == 1 && std::abs(fit.standard_errors(0)-1.0) < 1e-13,
+            "Minimum positive physical covariance factors in correlation units");
+}
+
+void residual_variance_range() {
+    constexpr double tiny = 0x1p-538;
+    constexpr double big = 0x1p511;
+    const double minsub = std::numeric_limits<double>::denorm_min();
+    const auto fit = [](const Matrix& jacobian, const Vector& offset, bool estimate = true) {
+        int residual_calls = 0, jacobian_calls = 0;
+        const LeastSquaresProblem problem{
+            [&](const Vector& x) -> Vector {
+                ++residual_calls;
+                return jacobian * x + offset;
+            },
+            [&](const Vector&) -> Matrix {
+                ++jacobian_calls;
+                return jacobian;
+            }};
+        RobustLeastSquaresOptions options;
+        options.estimate_residual_variance = estimate;
+        const auto result =
+            robust_nonlinear_least_squares(problem, Vector::Zero(jacobian.cols()), options);
+        require(result.status == NumericalStatus::success && result.iterations == 0 &&
+                    result.rank == jacobian.cols() && result.solution.isZero(0.0) &&
+                    residual_calls == 1 && jacobian_calls == 1 &&
+                    std::isfinite(result.objective) && result.gradient_norm < 1e-10,
+                "Uncertainty range recovery leaves the stationary solver result unchanged");
+        return result;
+    };
+    for (double sign : {1.0, -1.0}) {
+        // Five constant residuals: energy is 5*2^1022 (overflows binary64),
+        // but the half-squared objective and variance with 5 DOF are finite.
+        Matrix jacobian = Matrix::Zero(6, 1);
+        jacobian(0, 0) = 1.0;
+        Vector offset = Vector::Zero(6);
+        offset.tail(5).setConstant(sign * big);
+        const auto overflow = fit(jacobian, offset);
+        require(overflow.residual_variance == 0x1p1022 &&
+                    overflow.parameter_covariance(0, 0) == 0x1p1022 &&
+                    overflow.standard_errors(0) == big,
+                "Finite DOF quotient must survive overflowing raw residual energy");
+        const auto known = fit(jacobian, offset, false);
+        require(known.residual_variance == 1.0 && known.parameter_covariance(0, 0) == 1.0 &&
+                    known.standard_errors(0) == 1.0,
+                "Known unit residual variance remains independent of residual energy");
+        jacobian(0, 0) = 0x1p-100;
+        const auto covariance_overflow = fit(jacobian, offset);
+        require(covariance_overflow.residual_variance == 0x1p1022 &&
+                    covariance_overflow.parameter_covariance.array().isNaN().all() &&
+                    covariance_overflow.standard_errors(0) == 0x1p611,
+                "Representable standard error is retained when physical covariance overflows");
+
+        // Two orthogonal columns, J^T J=diag(2,6), and r orthogonal to
+        // both. Energy=3*2^-1076 and DOF=1. Variance rounds to minsub;
+        // the independent exact standard errors are sqrt(3/2)*tiny and
+        // sqrt(1/2)*tiny, not square roots of the rounded variance.
+        jacobian.resize(3, 2);
+        jacobian.col(0) << 1.0, -1.0, 0.0;
+        jacobian.col(1) << 1.0, 1.0, -2.0;
+        const auto subnormal = fit(jacobian, Vector::Constant(3, sign * tiny));
+        const double se0 = std::sqrt(1.5) * tiny;
+        const double se1 = std::sqrt(0.5) * tiny;
+        require(subnormal.residual_variance == minsub &&
+                    subnormal.parameter_covariance.isZero(0.0) &&
+                    std::abs(subnormal.standard_errors(0) / se0 - 1.0) < 2e-15 &&
+                    std::abs(subnormal.standard_errors(1) / se1 - 1.0) < 2e-15,
+                "Aggregate tiny residual energy and the independently representable SEs");
+
+        // Exact variance=2^-1076 rounds to zero, its square root does not.
+        jacobian = Matrix::Zero(2, 1);
+        jacobian(0, 0) = 1.0;
+        offset = (Vector(2) << 0.0, sign * tiny).finished();
+        const auto rounded_zero = fit(jacobian, offset);
+        require(rounded_zero.residual_variance == 0.0 &&
+                    rounded_zero.parameter_covariance(0, 0) == 0.0 &&
+                    rounded_zero.standard_errors(0) == tiny,
+                "A rounded zero variance does not imply zero standard error");
+
+        // Same overflowing energy as above, but only one DOF: here the
+        // variance itself is out of range, not just its intermediate.
+        jacobian = Matrix::Zero(5, 4);
+        jacobian.topRows(4).setIdentity();
+        jacobian.bottomRows(1).setConstant(-1.0);
+        const auto unrepresentable = fit(jacobian, Vector::Constant(5, sign * big));
+        require(std::isinf(unrepresentable.residual_variance) &&
+                    unrepresentable.parameter_covariance.array().isNaN().all() &&
+                    unrepresentable.standard_errors.array().isInf().all(),
+                "Genuinely unrepresentable variance remains unavailable");
+        const auto undefined = fit(Matrix::Ones(1, 1), Vector::Zero(1));
+        require(std::isnan(undefined.residual_variance) &&
+                    undefined.parameter_covariance.array().isNaN().all() &&
+                    undefined.standard_errors.array().isInf().all(),
+                "Insufficient degrees of freedom still mean undefined variance");
+
+        jacobian = Matrix::Zero(2, 1);
+        jacobian(0, 0) = 1.0;
+        offset(1) = sign * 2.0;
+        const auto ordinary = fit(jacobian, offset);
+        require(ordinary.residual_variance == 4.0 &&
+                    ordinary.parameter_covariance(0, 0) == 4.0 &&
+                    ordinary.standard_errors(0) == 2.0,
+                "Ordinary variance calculation is unchanged");
+        offset(1) = 0x1p-511;
+        const auto normal_boundary = fit(jacobian, offset);
+        require(normal_boundary.residual_variance == 0x1p-1022 &&
+                    normal_boundary.parameter_covariance(0, 0) == 0x1p-1022 &&
+                    normal_boundary.standard_errors(0) == 0x1p-511,
+                "Smallest normal residual variance retains its ordinary path");
+    }
+}
+
+void physical_uncertainty_factor_range() {
+    const auto fit = [](const Matrix& jacobian, const Vector& offset, const Vector& scales) {
+        int residual_calls = 0, jacobian_calls = 0;
+        const LeastSquaresProblem problem{
+            [&](const Vector& x) -> Vector {
+                ++residual_calls;
+                return jacobian * x + offset;
+            },
+            [&](const Vector&) -> Matrix {
+                ++jacobian_calls;
+                return jacobian;
+            }};
+        RobustLeastSquaresOptions options;
+        options.parameter_scale = scales;
+        const auto result =
+            robust_nonlinear_least_squares(problem, Vector::Zero(jacobian.cols()), options);
+        require(result.status == NumericalStatus::success && result.iterations == 0 &&
+                    result.rank == 1 && result.solution.isZero(0.0) &&
+                    residual_calls == 1 && jacobian_calls == 1 &&
+                    std::isfinite(result.objective) && result.gradient_norm < 1e-10,
+                "Physical uncertainty range recovery leaves solver and rank unchanged");
+        return result;
+    };
+    for (double sign : {1.0, -1.0}) {
+        // With one fitted and one constant residual, the physical standard
+        // error is |r|/|J| regardless of the optimizer coordinate scale.
+        const auto scalar_check = [&](double derivative, double scale, double residual,
+                                      double expected_se, double expected_covariance) {
+            const Matrix J = (Matrix(2, 1) << derivative, 0.0).finished();
+            const Vector offset = (Vector(2) << 0.0, sign * residual).finished();
+            const auto result = fit(J, offset, Vector::Constant(1, scale));
+            const bool covariance_correct = std::isnan(expected_covariance)
+                                                ? std::isnan(result.parameter_covariance(0, 0))
+                                                : result.parameter_covariance(0, 0) ==
+                                                      expected_covariance;
+            require(result.standard_errors(0) == expected_se && covariance_correct,
+                    "Physical covariance factor must survive an exceptional intermediate ratio");
+        };
+        // Ratio SD/singular=2^1100 overflows; multiplying by scale restores
+        // a finite standard error and covariance.
+        scalar_check(0x1p-300, 0x1p-700, 0x1p100, 0x1p400, 0x1p800);
+        // Ratio 2^-1100 rounds zero, although the physical factor is normal.
+        scalar_check(0x1p-200, 0x1p600, 0x1p-700, 0x1p-500, 0x1p-1000);
+        // Ratio 3*2^-1076 rounds upward to minsub, a 4/3 error before scaling.
+        scalar_check(0x1p-224, 0x1p600, 3.0 * 0x1p-700, 3.0 * 0x1p-476,
+                     9.0 * 0x1p-952);
+        // Genuine unrepresentability remains unavailable; a finite SE can
+        // still be retained when only its physical variance is out of range.
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        scalar_check(0x1p-1000, 0x1p10, 0x1p100, inf, nan);
+        scalar_check(0x1p-500, 0x1p-500, 0x1p100, 0x1p600, nan);
+        // Ordinary, already-normalized large singular value, and zero-error
+        // controls remain unchanged.
+        scalar_check(0x1p3, 0x1p5, 0x1p4, 2.0, 4.0);
+        scalar_check(0x1p100, 0x1p600, 0x1p100, 1.0, 1.0);
+        scalar_check(0x1p-600, 0x1p700, 0.0, 0.0, 0.0);
+
+        // A rank-one weighted Jacobian in optimizer coordinates:
+        // [2^-300, 2^-200] with remaining row zero. Its retained singular
+        // vector is proportional to [2^-100,1]. Multiplying the first
+        // coefficient by its 2^-1000 scale rounds it to zero before a
+        // normal 2^700 ratio, but the physical factor is [2^-400,2^400]
+        // within binary64 precision. Check the mapped identified-subspace
+        // pseudoinverse covariance without changing rank/nullspace policy.
+        Matrix J = Matrix::Zero(2, 2);
+        J.row(0) << 0x1p700, 0x1p100;
+        const Vector offset = (Vector(2) << 0.0, sign * 0x1p500).finished();
+        const Vector scales = (Vector(2) << 0x1p-1000, 0x1p-300).finished();
+        const auto rank_one = fit(J, offset, scales);
+        require(std::abs(rank_one.parameter_covariance(0, 0) / 0x1p-800 - 1.0) < 2e-15 &&
+                    std::abs(rank_one.parameter_covariance(1, 1) / 0x1p800 - 1.0) < 2e-15 &&
+                    std::abs(rank_one.parameter_covariance(0, 1) - 1.0) < 2e-15 &&
+                    rank_one.parameter_covariance(0, 1) == rank_one.parameter_covariance(1, 0),
+                "Physical identified-subspace covariance retains tiny mapped basis components");
+    }
+}
+
+
+void test_typed_nonfinite_trial_interoperability() {
+    // Smooth positive-domain residuals with known interior roots. An
+    // undamped-sized first Newton proposal lies outside their domain.
+    for (bool sqrt_map : {false, true}) {
+        const double target = sqrt_map ? 0.25 : 0.1;
+        for (int helper = 0; helper < 3; ++helper) {
+            for (bool analytic : {false, true}) {
+                for (bool budget : {false, true}) {
+                    for (auto loss : {RobustLoss::squared, RobustLoss::huber}) {
+                        std::vector<double> traces[2];
+                        int invalid[2]{};
+                        RobustLeastSquaresResult results[2];
+                        for (int adapter = 0; adapter < 2; ++adapter) {
+                            DifferentiableVectorMap map;
+                            const auto value = [&](const Vector& x) -> Vector {
+                                Vector r(2);
+                                r << (sqrt_map ? std::sqrt(x(0)) - 0.5
+                                               : std::log(x(0) / target)), 0.02;
+                                return r;
+                            };
+                            const auto jac = [&](const Vector& x) -> Matrix {
+                                Matrix J(2, 1);
+                                J << (sqrt_map ? 0.5 / std::sqrt(x(0)) : 1.0 / x(0)), 0.0;
+                                return J;
+                            };
+                            map.value = value;
+                            if (helper == 0) map.jacobian = jac;
+                            if (helper == 2) map.value_and_jacobian = [&](const Vector& x) {
+                                return ValueJacobian{value(x), jac(x)};
+                            };
+                            LeastSquaresProblem problem;
+                            problem.residual = [&](const Vector& x) -> Vector {
+                                traces[adapter].push_back(0.0);
+                                traces[adapter].push_back(x(0));
+                                try {
+                                    return evaluate_jacobian(map, x).value;
+                                } catch (const NonfiniteEvaluation&) {
+                                    ++invalid[adapter];
+                                    if (adapter == 1) throw;
+                                    return Vector::Constant(2, std::numeric_limits<double>::quiet_NaN());
+                                }
+                            };
+                            if (analytic) problem.jacobian = [&](const Vector& x) -> Matrix {
+                                traces[adapter].push_back(1.0);
+                                traces[adapter].push_back(x(0));
+                                return jac(x);
+                            };
+                            RobustLeastSquaresOptions options;
+                            options.loss = loss;
+                            if (budget) options.solver.max_iterations = 1;
+                            results[adapter] = robust_nonlinear_least_squares(problem, Vector::Constant(1, 2.0), options);
+                        }
+                        const auto& a = results[0];
+                        const auto& b = results[1];
+                        require(invalid[0] > 0 && invalid[0] == invalid[1] &&
+                                traces[0] == traces[1] && a.status == b.status &&
+                                a.iterations == b.iterations && a.solution == b.solution &&
+                                a.objective == b.objective && a.gradient_norm == b.gradient_norm &&
+                                a.rank == b.rank && a.condition_estimate == b.condition_estimate &&
+                                a.residual_variance == b.residual_variance &&
+                                a.parameter_covariance == b.parameter_covariance &&
+                                a.standard_errors == b.standard_errors,
+                                "Typed nonfinite trial must match explicit NaN rejection and retain trace");
+                        require(budget ? (b.status == NumericalStatus::max_iterations &&
+                                          b.iterations == 1 && b.solution(0) == 2.0 && invalid[1] == 1)
+                                       : (b.status == NumericalStatus::success &&
+                                          std::abs(b.solution(0) - target) < 1e-7),
+                                "Domain-limited least-squares recovery or trial budget failed");
+                    }
+                }
+            }
+        }
+    }
+
+    // Only the typed exception from an actual trial is recoverable.
+    for (int mode = 0; mode < 7; ++mode) {
+        LeastSquaresProblem problem;
+        int calls = 0;
+        problem.residual = [&](const Vector& x) -> Vector {
+            ++calls;
+            if (mode == 0 || (mode == 6 && calls > 1)) {
+                DifferentiableVectorMap map;
+                map.value = [](const Vector& z) { return Vector::Constant(1, std::log(z(0))); };
+                map.jacobian = [](const Vector& z) { return Matrix::Constant(1, 1, 1.0 / z(0)); };
+                return evaluate_jacobian(map, Vector::Constant(1, -1.0)).value;
+            }
+            if (calls > 1) {
+                if (mode == 1) {
+                    DifferentiableVectorMap map;
+                    map.value = [](const Vector&) { return Vector::Ones(1); };
+                    map.jacobian = [](const Vector&) { return Matrix::Ones(2, 1); };
+                    return evaluate_jacobian(map, x).value;
+                }
+                if (mode == 2) throw std::invalid_argument("unrelated exception");
+                if (mode == 3) throw std::domain_error("user domain exception");
+                if (mode == 4) throw 17;
+                if (mode == 5) return Vector::Ones(2);
+            }
+            return Vector::Constant(1, x(0) - 2.0);
+        };
+        if (mode != 6) problem.jacobian = [](const Vector&) { return Matrix::Ones(1, 1); };
+        bool propagated = false;
+        try {
+            (void)robust_nonlinear_least_squares(problem, Vector::Ones(1));
+        } catch (const NonfiniteEvaluation&) {
+            propagated = mode == 0 || mode == 6;
+        } catch (const std::invalid_argument&) {
+            propagated = mode == 1 || mode == 2 || mode == 5;
+        } catch (const std::domain_error&) {
+            propagated = mode == 3;
+        } catch (int value) {
+            propagated = mode == 4 && value == 17;
+        }
+        require(propagated && calls == (mode == 0 ? 1 : 2),
+                "Nontrial or unrelated callback exceptions must propagate unchanged");
+    }
 }
 
 } // namespace
@@ -422,6 +1208,14 @@ int main() {
     huber_reduction_below_value_range();
     rank_and_parameter_units();
     invariant_scale_and_physical_nullspace();
+    consistent_scaled_physical_parameters();
+    rejected_trial_reuses_robust_linearization();
+    test_typed_nonfinite_trial_interoperability();
+    cached_numerical_residual_paths();
     scaled_huber_jacobian_paths();
     correlated_covariance_whitening();
+    extreme_whitening_scales();
+    mixed_covariance_units();
+    residual_variance_range();
+    physical_uncertainty_factor_range();
 }

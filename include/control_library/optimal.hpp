@@ -13,7 +13,8 @@ namespace control_library {
 
 /// @brief Stopping criteria for the discrete algebraic Riccati equation.
 struct RiccatiOptions {
-    /// @brief Positive cap on structure-preserving doubling iterations.
+    /// @brief Positive cap on total structure-preserving doubling iterations,
+    /// including any numerical cost-unit fallback.
     Eigen::Index maximum_iterations{10000};
     /// @brief Positive relative tolerance for successive Riccati iterates.
     double tolerance{1e-11};
@@ -29,9 +30,12 @@ struct LqrResult {
     /// @brief Number of completed Riccati iterations or one completed CARE solve.
     Eigen::Index iterations{0};
     /// @brief Scaled residual norm of the algebraic Riccati equation when evaluated.
+    /// A discrete coordinate-unit fallback reports the residual in the solved
+    /// coordinates, with the returned value and gain mapped reversibly.
     double residual{0.0};
     /// @brief For CARE, minimum absolute real part of a Hamiltonian eigenvalue divided by max(1,
-    /// its matrix norm).
+    /// its matrix norm), in the common cost units used for the solve (dyadically normalized when
+    /// exactly representable).
     double separation{0.0};
     /// @brief Diagnostic information accompanying the status.
     std::string message;
@@ -45,7 +49,8 @@ struct LqrResult {
 /// @brief Solve the continuous algebraic Riccati equation from the stable Hamiltonian subspace.
 ///
 /// The Hamiltonian must be separated from the imaginary axis. Inspect the reported spectral
-/// separation when the problem is nearly marginal.
+/// separation when the problem is nearly marginal. Common cost units may be normalized
+/// by a reversible power of two; the value matrix is returned in the original units.
 /// @param model Continuous-time linear dynamics.
 /// @param Q Symmetric state cost with positive semidefinite Schur complement Q - N R^(-1) N^T.
 /// @param R Symmetric positive definite control cost.
@@ -65,6 +70,9 @@ struct FiniteHorizonLqrResult {
 };
 /// @brief Solve unconstrained discrete finite-horizon quadratic state regulation by backward
 /// recursion.
+/// @note Exceptional one-state/one-input stages use scaled exact product sums
+/// when the effective scalar Hessian or policy terms suffer range loss or
+/// substantial cancellation. Physical outputs must remain numerically resolved.
 /// @param model Discrete-time state-space dynamics.
 /// @param Q Symmetric per-stage state weight.
 /// @param R Symmetric per-stage input weight. The effective stage input Hessian must be positive
@@ -83,7 +91,9 @@ FiniteHorizonLqrResult finite_horizon_dlqr(const DiscreteStateSpace& model, cons
 ///
 /// Dynamics at stage k are A[k]*x[k] + B[k]*u[k] + affine[k]. Cost penalizes deviation from
 /// state_reference and input_reference, including the N cross term. Optional arrays can be left
-/// empty to select zero for every stage.
+/// empty to select zero for every stage. An autonomous stage has B[k] of shape n-by-0,
+/// R[k] of shape 0-by-0, N[k] of shape n-by-0 if supplied, and an empty input_reference[k].
+/// Its gain has shape 0-by-n and its feedforward vector is empty.
 
 /// @var FiniteHorizonTrackingProblem::A
 /// State-transition matrix at each stage.
@@ -117,6 +127,8 @@ struct FiniteHorizonTrackingProblem {
     Vector terminal_state_reference;
 };
 /// @brief Solve unconstrained discrete finite-horizon affine tracking LQ.
+/// @note The scalar exceptional-range path also evaluates finite feedforward
+/// and policy-gradient terms; general matrix stages use the LLT recursion.
 /// @param problem Matching dynamics and state, input and cross penalties for each stage.
 /// @return Gains and feedforward terms with u[k] = -K[k]x[k] - feedforward[k].
 /// @throws std::runtime_error If a stage input Hessian cannot be factored.
@@ -135,6 +147,10 @@ struct ContinuousFiniteHorizonLqrResult {
 ///
 /// Choose the integration grid by checking convergence under step refinement. The routine uses a
 /// fixed step and does not estimate local integration error.
+/// On independent scalar/diagonal channels a nonfinite ordinary RHS caused
+/// by cancelling linear/quadratic terms can be retried using exact represented
+/// products, when the input factor product has a finite high part and exact
+/// residual. Genuine derivative overflow and other unresolved range cases fail.
 /// @param model Continuous-time linear dynamics.
 /// @param Q Symmetric running state weight.
 /// @param R Symmetric positive definite control weight.
@@ -151,7 +167,12 @@ ContinuousFiniteHorizonLqrResult finite_horizon_clqr(const ContinuousStateSpace&
 
 /// @brief Solve the discrete algebraic Riccati equation by structure-preserving doubling.
 ///
-/// Checks both the scaled residual and stability of A - BK.
+/// Checks both the scaled residual and stability of A - BK. Exceptional
+/// common cost units may be normalized by a reversible binary power; P is
+/// returned in the original units and a rounded restoration is reverified.
+/// If a range/conditioning failure persists, reversible binary state/input
+/// coordinates may be tried; the physical value and gain must both map back
+/// exactly, and the same stability and total iteration checks apply.
 /// @param model Discrete-time linear dynamics.
 /// @param Q Symmetric state cost with positive semidefinite Schur complement Q - N R^(-1) N^T.
 /// @param R Symmetric positive definite input cost.

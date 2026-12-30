@@ -18,6 +18,199 @@ using namespace control_library;
 
 namespace {
 
+// A high-cost mode must not mask a weakly actuated mode, even after rotating
+// the state basis so that neither original coordinate lines up with a mode.
+void test_dare_unbalanced_state_costs() {
+    constexpr double b = 0.01;
+    for (double a : {1.0, 1.01}) {
+        for (double angle : {0.0, 0.47, std::atan(1.0)}) {
+            Matrix A = Matrix::Zero(2, 2), B = Matrix::Zero(2, 1), Q = Matrix::Identity(2, 2);
+            A(1, 1) = a;
+            B(1, 0) = b;
+            Q(0, 0) = 2e11;
+            Matrix U(2, 2);
+            U << std::cos(angle), -std::sin(angle), std::sin(angle), std::cos(angle);
+            const DiscreteStateSpace m{U * A * U.transpose(), U * B, Matrix(0, 2), Matrix(0, 1), 1.0};
+            const auto result = dlqr(m, U * Q * U.transpose(), Matrix::Ones(1, 1));
+            // In the physical basis: b^2 * p^2 + (1 - a^2 - b^2) * p - 1 = 0.
+            const double t = a * a + b * b - 1.0;
+            const double p = (t + std::hypot(t, 2.0 * b)) / (2.0 * b * b);
+            const double k = a * b * p / (1.0 + b * b * p);
+            CHECK(result.complete());
+            const double p_est = U.col(1).dot(result.P * U.col(1));
+            const double k_est = (result.K * U.col(1))(0);
+            const double tolerance = angle == 0.0 ? 1e-10 : 1e-4; // resolving 1 against 2e11
+            CHECK(std::abs(p_est / p - 1.0) < tolerance);
+            CHECK(std::abs(k_est / k - 1.0) < tolerance);
+        }
+    }
+}
+
+void test_dare_extreme_common_cost_units() {
+    // Scalar A=B=Q=R=1 has P=(1+sqrt(5))/2 and K=1/P. A common
+    // positive objective multiplier changes P's units but not the gain.
+    const Matrix unit=Matrix::Ones(1,1);
+    const DiscreteStateSpace scalar{unit,unit,Matrix(0,1),Matrix(0,1),1.0};
+    const double phi=(1.0+std::sqrt(5.0))/2.0;
+    for (double scale : {0x1p-1024,0x1p1023}) {
+        const auto result=dlqr(scalar,scale*unit,scale*unit);
+        CHECK(result.complete() && result.residual<1e-12);
+        CHECK(std::abs(result.P(0,0)/scale-phi)<4e-14);
+        CHECK(std::abs(result.K(0,0)-1.0/phi)<4e-14);
+    }
+    // Independent scalar cross-cost quadratic for each mode:
+    // P_i^2 + (-a_i^2 + 2*a_i*n_i) P_i + n_i^2 - 1 = 0
+    // in the common normalized units. Both actual value entries are finite
+    // even when an inverse R or R+B'PB would exceed binary64.
+    Matrix a=Matrix::Zero(2,2),n=Matrix::Zero(2,2);
+    a.diagonal()<<0.5,0.75;n.diagonal()<<0.25,-0.125;
+    const Matrix id=Matrix::Identity(2,2);
+    const DiscreteStateSpace coupled{a,id,Matrix(0,2),Matrix(0,2),1.0};
+    Matrix expected_p=Matrix::Zero(2,2),expected_k=expected_p;
+    for (Eigen::Index i=0;i<2;++i) {
+        const double c=-a(i,i)*a(i,i)+2.0*a(i,i)*n(i,i),d=1.0-n(i,i)*n(i,i);
+        expected_p(i,i)=2.0*d/(c+std::hypot(c,2.0*std::sqrt(d)));
+        expected_k(i,i)=(a(i,i)*expected_p(i,i)+n(i,i))/(1.0+expected_p(i,i));
+    }
+    for (double scale : {0x1p-1024,0x1p1023}) {
+        const auto result=dlqr(coupled,scale*id,scale*id,scale*n);
+        CHECK(result.complete() && result.residual<1e-12);
+        CHECK((result.P/scale-expected_p).stableNorm()<4e-14);
+        CHECK((result.K-expected_k).stableNorm()<4e-14);
+    }
+    // A very small nonuniform Q must never be rounded away by an attempted
+    // common normalization dominated by R; the original stable problem is valid.
+    const DiscreteStateSpace unforced{0.5*unit,Matrix::Zero(1,1),Matrix(0,1),Matrix(0,1),1.0};
+    const auto disparate=dlqr(unforced,0x1p-600*unit,0x1p600*unit);
+    CHECK(disparate.complete() && std::abs(disparate.P(0,0)/0x1p-600-4.0/3.0)<1e-12 &&
+          disparate.K(0,0)==0.0);
+    // A physically unrepresentable or severely rounded value is not a
+    // successful solution merely because its normalized counterpart solved.
+    const double largest=std::numeric_limits<double>::max(),d=std::numeric_limits<double>::denorm_min();
+    CHECK(!dlqr(scalar,largest*unit,largest*unit).complete());
+    const auto too_coarse=dlqr(scalar,d*unit,d*unit);
+    CHECK(!too_coarse.complete() && too_coarse.status==NumericalStatus::numerical_failure);
+    RiccatiOptions short_run;short_run.maximum_iterations=1;
+    const auto limited=dlqr(scalar,0x1p-1024*unit,0x1p-1024*unit,Matrix(),short_run);
+    CHECK(!limited.complete() && limited.status==NumericalStatus::max_iterations && limited.iterations==1);
+}
+
+void test_dare_coordinate_unit_balancing() {
+    // Scalar normalized equation for z=P/Q is
+    // z=1+a^2*z/(1+tau*z), tau=B^2*Q/R=2^600.
+    // Therefore 1 <= z <= 1+a^2/tau, and K differs from a/B
+    // by relative O(1/tau). Both analytic references round exactly to
+    // the values below, though physical B^2/R exceeds binary64.
+    const Matrix unit=Matrix::Ones(1,1);
+    for (double sign : {1.0,-1.0}) {
+        const DiscreteStateSpace scalar{0.5*unit,sign*0x1p600*unit,Matrix(0,1),Matrix(0,1),1.0};
+        const auto sol=dlqr(scalar,0x1p-600*unit,unit);
+        CHECK(sol.complete() && sol.P(0,0)==0x1p-600 && sol.K(0,0)==sign*0x1p-601 && sol.residual==0.0);
+        RiccatiOptions budget;budget.maximum_iterations=1;
+        const auto limited=dlqr(scalar,0x1p-600*unit,unit,Matrix(),budget);
+        CHECK(limited.iterations<=1);
+    }
+    // Distinct dyadic state/input units map to B'=2^300 I and Q'=R'=I.
+    // The cross-cost quadratic for each channel differs from the no-cross
+    // limiting values only by O(2^-300), so P'=I and B'*K'=A' to binary64
+    // precision. Check every gain and value in the balanced coordinates.
+    Matrix a=Matrix::Zero(2,2),b=Matrix::Zero(2,2),q=Matrix::Zero(2,2),r=Matrix::Zero(2,2),n=Matrix::Zero(2,2);
+    a.diagonal()<<0.5,0.75;b.diagonal()<<0x1p600,0x1p600;
+    q.diagonal()<<0x1p-600,0x1p-400;r.diagonal()<<1.0,0x1p200;
+    n.diagonal()<<0x1p-302,-0x1p-103;
+    const int sx[2]={-300,-200},su[2]={0,100};
+    const auto check_balanced=[&](const LqrResult& result,const Matrix& abar,int actuator_power) {
+        CHECK(result.complete() && result.P.allFinite() && result.K.allFinite() && result.residual<1e-12);
+        Matrix pbar(2,2),scaled_k(2,2);
+        for (Eigen::Index i=0;i<2;++i) {
+            for (Eigen::Index j=0;j<2;++j) {
+                pbar(i,j)=std::scalbn(result.P(i,j),-sx[i]-sx[j]);
+                scaled_k(i,j)=std::scalbn(result.K(i,j),su[i]-sx[j]+actuator_power);
+            }
+        }
+        CHECK((pbar-Matrix::Identity(2,2)).stableNorm()<1e-13);
+        CHECK((scaled_k-abar).stableNorm()<1e-13);
+    };
+    const DiscreteStateSpace diagonal{a,b,Matrix(0,2),Matrix(0,2),1.0};
+    check_balanced(dlqr(diagonal,q,r,n),a,300);
+    // Coupled dynamics are exactly similar to A'=[[.5,.25],[.25,.5]].
+    // Its eigenvalues .75,.25 yield the same independent scalar bound with
+    // tau=2^500. The physical small cross-value entry remains representable.
+    a(1,1)=0.5;a(0,1)=0x1p98;a(1,0)=0x1p-102;
+    b.diagonal().setConstant(0x1p550);n.setZero();
+    const Matrix abar=(Matrix(2,2)<<0.5,0.25,0.25,0.5).finished();
+    const DiscreteStateSpace coupled{a,b,Matrix(0,2),Matrix(0,2),1.0};
+    check_balanced(dlqr(coupled,q,r,n),abar,250);
+    // At tau=2^600 the small P cross entry is not reversibly representable
+    // in physical coordinates. Do not silently erase it and claim success.
+    DiscreteStateSpace too_wide=coupled;too_wide.B.diagonal().setConstant(0x1p600);
+    const auto lost_value=dlqr(too_wide,q,r,n);
+    CHECK(!lost_value.complete() && lost_value.status==NumericalStatus::numerical_failure);
+    // An actual nonzero subnormal input coupling cannot be dropped by
+    // coordinate normalization either, even when its effect is very small.
+    DiscreteStateSpace erased=diagonal;erased.B(0,1)=std::numeric_limits<double>::denorm_min();
+    CHECK(!dlqr(erased,q,r,Matrix()).complete());
+}
+
+void test_discrete_finite_horizon_scalar_range() {
+    const Matrix unit=Matrix::Ones(1,1),zero=Matrix::Zero(1,1);
+    const double h=0x1p600,d=std::numeric_limits<double>::denorm_min();
+    const DiscreteStateSpace strong{unit,h*unit,Matrix(0,1),Matrix(0,1),1.0};
+    // The exact one-step gain is H/(1+H^2), which rounds to 1/H;
+    // the value is 1+1/(1+H^2), which rounds to one. The Hessian itself
+    // is unrepresentable, and B'P can also exceed range for large P_f.
+    for (double terminal : {1.0,h}) {
+        const auto result=finite_horizon_dlqr(strong,unit,unit,terminal*unit,2);
+        CHECK(result.K[0](0,0)==0x1p-600 && result.K[1](0,0)==0x1p-600);
+        CHECK(result.P[0](0,0)==1.0 && result.P[1](0,0)==1.0);
+    }
+    const DiscreteStateSpace large_a{h*unit,h*unit,Matrix(0,1),Matrix(0,1),1.0};
+    const auto matched=finite_horizon_dlqr(large_a,zero,unit,unit,1);
+    CHECK(matched.K[0](0,0)==1.0 && matched.P[0](0,0)==1.0);
+
+    // A=0, B=.5, P_f=-2d, R=N=d, Q=8d. The actual scalar Hessian
+    // is d/2>0 (the effective Hessian, not R alone, must be positive).
+    // K=d/(d/2)=2 and q+p(a-bK)^2+rK^2-2nK=6d exactly.
+    const DiscreteStateSpace tiny{zero,0.5*unit,Matrix(0,1),Matrix(0,1),1.0};
+    const auto subnormal=finite_horizon_dlqr(tiny,8*d*unit,d*unit,-2*d*unit,1,d*unit);
+    CHECK(subnormal.K[0](0,0)==2.0 && subnormal.P[0](0,0)==6*d);
+
+    // Two-step tracking with c=1, x_ref=3 and terminal reference 2.
+    // Strong B allows x1=3 and x2=2; the exact optimal feedback and
+    // feedforward corrections differ from the following by O(H^-2)
+    // relatively, well below binary64 precision.
+    FiniteHorizonTrackingProblem track;
+    track.A={unit,unit};track.B={h*unit,h*unit};track.Q=track.R={unit,unit};
+    track.affine={Vector::Ones(1),Vector::Ones(1)};
+    track.state_reference={Vector::Constant(1,3.0),Vector::Constant(1,3.0)};
+    track.terminal_state_reference=Vector::Constant(1,2.0);track.terminal_cost=unit;
+    const auto tr=finite_horizon_tracking_lqr(track);
+    CHECK(tr.K[0](0,0)==0x1p-600 && tr.K[1](0,0)==0x1p-600);
+    CHECK(tr.feedforward[0](0)==-0x1p-599 && tr.feedforward[1](0)==-0x1p-600);
+    CHECK(tr.P[0](0,0)==1.0 && tr.P[1](0,0)==1.0);
+    const double u0=-tr.feedforward[0](0),x1=h*u0+1.0;
+    const double u1=-tr.K[1](0,0)*x1-tr.feedforward[1](0),x2=x1+h*u1+1.0;
+    CHECK(x1==3.0 && x2==2.0);
+    // Same half-denormal positive Hessian with input reference -1 gives
+    // r_linear=d, q_linear=d, hence the finite feedforward =2 as well.
+    FiniteHorizonTrackingProblem small;
+    small.A={zero};small.B={0.5*unit};small.Q={8*d*unit};small.R={d*unit};small.N={d*unit};
+    small.input_reference={Vector::Constant(1,-1.0)};small.terminal_cost=-2*d*unit;
+    const auto tiny_tracking=finite_horizon_tracking_lqr(small);
+    CHECK(tiny_tracking.K[0](0,0)==2.0 && tiny_tracking.feedforward[0](0)==2.0 && tiny_tracking.P[0](0,0)==6*d);
+
+    // A positive effective Hessian does not license a physically
+    // unrepresentable nonzero gain or value, nor a nonpositive Hessian.
+    const auto rejects=[&](const DiscreteStateSpace& m,const Matrix& q,const Matrix& p) {
+        bool failed=false;try {(void)finite_horizon_dlqr(m,q,unit,p,1);}catch(const std::runtime_error&){failed=true;}
+        return failed;
+    };
+    CHECK(rejects(strong,zero,unit)); // finite positive value ~2^-1200 cannot be represented
+    CHECK(rejects(strong,unit,-unit)); // truly negative effective Hessian
+    const DiscreteStateSpace weak_gain{0x1p-100*unit,0x1p1023*unit,Matrix(0,1),Matrix(0,1),1.0};
+    CHECK(rejects(weak_gain,unit,unit)); // nonzero gain outside physical binary64 range
+}
+
 void test_coupled_finite_horizon_lqr() {
     Eigen::Matrix2d rotation;
     rotation << 0.6, -0.8, 0.8, 0.6;
@@ -126,6 +319,63 @@ void test_finite_horizon_lqr_extreme_scales() {
     CHECK(std::abs(uncontrolled.P.front()(0, 0) - 1.5) < 2e-15);
 }
 
+void test_continuous_diagonal_rhs_cancellation() {
+    const auto scalar=[](double x){return Matrix::Constant(1,1,x);};
+    const auto solve=[&](double A,double B,double Q,double P,double T,Eigen::Index steps) {
+        return finite_horizon_clqr(ContinuousStateSpace{scalar(A),scalar(B),scalar(1.),scalar(0.)},
+                                   scalar(Q),scalar(1.),scalar(P),T,steps);
+    };
+    for(int e:{600,700,900})for(int sign:{1,-1}) {
+        // 2*A*P - (B*P)^2 = 0 exactly. Each separate term exceeds binary64,
+        // but the constant Riccati solution and returned gain are finite.
+        const double P=std::scalbn(static_cast<double>(sign),e),A=.5*P,T=std::scalbn(1.,-e);
+        const auto r=solve(A,1.,0.,P,T,3);
+        CHECK(r.P.size()==4&&r.K.size()==4);
+        for(std::size_t i=0;i<r.P.size();++i)CHECK(r.P[i](0,0)==P&&r.K[i](0,0)==P);
+    }
+    {
+        // Independent exact Fraction evaluation of all four mathematical
+        // RK4 stages with represented dyadics gives this rounded one-step P.
+        const double P=0x1p8,B=0x1p505,A=0x1p1017,Q=0x1p1010,h=0x1p-1020;
+        const double expected=0x1.0000389ffef37p+8;
+        const auto r=solve(A,B,Q,P,h,1);
+        CHECK(r.P.size()==2&&r.K.size()==2&&r.P[1](0,0)==P&&r.P[0](0,0)>P&&
+              std::abs(r.P[0](0,0)-expected)<=8.*(std::nextafter(expected,512.)-expected)&&
+              r.K[0](0,0)==B*r.P[0](0,0));
+    }
+    {
+        // This equilibrium requires the low part of P*B; P*B's FMA residual
+        // is exactly -2^459. The original Q+2AP-(PB)^2 is exactly zero.
+        const double P=0x1.8p6,B=0x1.0000000000001p506,A=0x1.8000000000003p1017,Q=0x1.2p921;
+        CHECK(std::fma(P,B,-P*B)==-0x1p459);
+        for(double direction:{1.,-1.}) {
+            const auto r=solve(A,B*direction,Q,P,0x1p-1019,2);
+            for(std::size_t i=0;i<r.P.size();++i)CHECK(r.P[i](0,0)==P&&r.K[i](0,0)==direction*B*P);
+        }
+    }
+    {
+        const double P=0x1p600,T=0x1p-600;
+        const ContinuousStateSpace model{Matrix((Vector(2)<<0x1p599,0.).finished().asDiagonal()),
+                                         Matrix::Identity(2,2),Matrix::Identity(2,2),Matrix::Zero(2,2)};
+        const Matrix Q=Matrix((Vector(2)<<0.,1.).finished().asDiagonal());
+        const Matrix Pf=Matrix((Vector(2)<<P,0.).finished().asDiagonal());
+        const auto r=finite_horizon_clqr(model,Q,Matrix::Identity(2,2),Pf,T,2);
+        const auto ordinary=solve(0.,1.,1.,0.,T,2);
+        for(std::size_t i=0;i<r.P.size();++i)CHECK(r.P[i](0,0)==P&&r.K[i](0,0)==P&&
+            r.P[i](1,1)==ordinary.P[i](0,0)&&r.P[i](0,1)==0.&&r.P[i](1,0)==0.);
+    }
+    for(double B:{1.,0x1p600}) {
+        bool failed=false;
+        try {(void)solve(0.,B,0.,0x1p600,0x1p-600,1);}catch(const std::runtime_error&){failed=true;}
+        CHECK(failed); // Genuine unrepresentable derivative or input product.
+    }
+    {
+        bool failed=false;
+        try {(void)solve(0x1p599,0.,0.,0x1p600,0x1p-600,1);}catch(const std::runtime_error&){failed=true;}
+        CHECK(failed); // Structural-zero input does not suppress genuine drift overflow.
+    }
+}
+
 void test_finite_horizon_lqr_terminal_skew() {
     const ContinuousStateSpace plant{Matrix::Zero(3, 3), Vector::Unit(3, 1),
                                      Matrix(0, 3), Matrix(0, 1)};
@@ -147,9 +397,93 @@ void test_finite_horizon_lqr_terminal_skew() {
 
 } // namespace
 
+void test_autonomous_tracking_stages() {
+    // One optimized scalar input between two autonomous affine stages.
+    // From x0=1 we get x1=3, x2=4+2u, x3=3+u. Direct expansion of the
+    // original quadratic objective gives derivative 26u+75/2 and hence
+    // the unique optimum u=-75/52, with physical minimum cost 4567/208.
+    const auto M=[](double x){return Matrix::Constant(1,1,x);};
+    const auto V=[](double x){return Vector::Constant(1,x);};
+    FiniteHorizonTrackingProblem p;
+    p.A={M(2.),M(1.5),M(.5)};
+    p.B={Matrix(1,0),M(2.),Matrix(1,0)};
+    p.Q={M(4.),M(3.),M(5.)};
+    p.R={Matrix(0,0),M(2.),Matrix(0,0)};
+    p.N={Matrix(1,0),M(.25),Matrix(1,0)};
+    p.affine={V(1.),V(-.5),V(1.)};
+    p.state_reference={V(.5),V(1.),V(2.)};
+    p.input_reference={Vector(0),V(-.5),Vector(0)};
+    p.terminal_cost=M(4.);
+    p.terminal_state_reference=V(-1.);
+    const auto f=finite_horizon_tracking_lqr(p);
+    CHECK(f.K.size()==3 && f.feedforward.size()==3 && f.P.size()==4);
+    for (std::size_t k : {0U,2U}) {
+        CHECK(f.K[k].rows()==0 && f.K[k].cols()==1 && f.feedforward[k].size()==0);
+    }
+    CHECK(std::abs(f.K[1](0,0)-73./104.)<1e-14);
+    CHECK(std::abs(f.feedforward[1](0)+69./104.)<1e-14);
+    CHECK(std::abs(f.P[0](0,0)-1951./104.)<1e-13);
+    CHECK(std::abs(f.P[1](0,0)-1535./416.)<1e-13 &&
+          f.P[2](0,0)==6. && f.P[3](0,0)==4.);
+    const double u=-f.K[1](0,0)*3.-f.feedforward[1](0);
+    CHECK(std::abs(u+75./52.)<1e-14);
+    const double x2=4.+2.*u,x3=3.+u;
+    const double objective=.5*(4.*.25+3.*4.+2.*(u+.5)*(u+.5)+
+                               (u+.5)+5.*(x2-2.)*(x2-2.)+4.*(x3+1.)*(x3+1.));
+    CHECK(std::abs(26.*u+37.5)<1e-12 && std::abs(objective-4567./208.)<1e-12);
+
+    // All-autonomous two-state tracking with omitted optional arrays
+    // reduces to propagation of the value matrices, without any control.
+    FiniteHorizonTrackingProblem autonomous;
+    Matrix A=Matrix::Identity(2,2);
+    A(0,0)=.5;A(1,1)=.75;
+    const Matrix Q=Matrix::Identity(2,2);
+    autonomous.A={A,A};autonomous.B={Matrix(2,0),Matrix(2,0)};
+    autonomous.Q={Q,Q};autonomous.R={Matrix(0,0),Matrix(0,0)};
+    autonomous.terminal_cost=2.*Q;
+    const auto zero=finite_horizon_tracking_lqr(autonomous);
+    const Matrix P1=Q+A.transpose()*autonomous.terminal_cost*A;
+    const Matrix P0=Q+A.transpose()*P1*A;
+    CHECK(zero.P.size()==3 && zero.P[0]==P0 && zero.P[1]==P1 &&
+          zero.P[2]==autonomous.terminal_cost);
+    for (std::size_t k=0;k<2;++k) {
+        CHECK(zero.K[k].rows()==0 && zero.K[k].cols()==2 && zero.feedforward[k].size()==0);
+    }
+    FiniteHorizonTrackingProblem no_stage;
+    no_stage.terminal_cost=M(3.);no_stage.terminal_state_reference=V(2.);
+    const auto terminal=finite_horizon_tracking_lqr(no_stage);
+    CHECK(terminal.K.empty() && terminal.feedforward.empty() &&
+          terminal.P.size()==1 && terminal.P[0](0,0)==3.);
+    for (int kind=0;kind<5;++kind) {
+        auto bad=p;
+        if(kind==0) bad.B[0]=Matrix(2,0);
+        if(kind==1) bad.R[0]=M(1.);
+        if(kind==2) bad.N[0]=Matrix(0,0);
+        if(kind==3) bad.input_reference[0]=V(0.);
+        if(kind==4) bad.Q[0]=M(std::numeric_limits<double>::quiet_NaN());
+        bool invalid=false;
+        try {(void)finite_horizon_tracking_lqr(bad);}catch(const std::invalid_argument&){invalid=true;}
+        CHECK(invalid);
+    }
+    for (bool affine : {false,true}) {
+        auto bad=p;
+        if(affine) bad.affine[2]=V(std::numeric_limits<double>::max());
+        else bad.A[2]=M(1e200);
+        bool failed=false;
+        try {(void)finite_horizon_tracking_lqr(bad);}catch(const std::runtime_error&){failed=true;}
+        CHECK(failed);
+    }
+}
+
 int main() try {
+    test_autonomous_tracking_stages();
     test_coupled_finite_horizon_lqr();
+    test_dare_unbalanced_state_costs();
+    test_dare_extreme_common_cost_units();
+    test_dare_coordinate_unit_balancing();
+    test_discrete_finite_horizon_scalar_range();
     test_finite_horizon_lqr_extreme_scales();
+    test_continuous_diagonal_rhs_cancellation();
     test_finite_horizon_lqr_terminal_skew();
     DiscreteStateSpace m{Matrix::Constant(1, 1, 1.0), Matrix::Constant(1, 1, 1.0),
                          Matrix::Constant(1, 1, 1.0), Matrix::Zero(1, 1), 1.0};
@@ -230,6 +564,71 @@ int main() try {
     CHECK(std::abs(cl.K(0, 0) - 1.0) < 1e-9);
     CHECK(cl.residual < 1e-9 && cl.separation > 0.0);
 
+    // Common cost scaling changes P's units but not the optimal gain,
+    // closed-loop pole or Hamiltonian eigenvalues, even at subnormal scales.
+    for (int exponent : {-1073,-1000,-600,600,1000}) {
+        const double scale=std::scalbn(1.0,exponent);
+        const Matrix cost=Matrix::Constant(1,1,scale);
+        const auto scaled_care=care(cm,cost,cost);
+        CHECK(scaled_care.complete() && scaled_care.residual<1e-12);
+        CHECK(std::abs(scaled_care.P(0,0)/scale-1.0)<1e-12);
+        CHECK(std::abs(scaled_care.K(0,0)-1.0)<1e-12);
+        CHECK(std::abs(scaled_care.separation-cl.separation)<1e-12);
+        // Independent CARE equation in common-cost units, using the
+        // actual physically restored P and the returned feedback.
+        CHECK(std::abs(1.0-scaled_care.P(0,0)/scale*scaled_care.K(0,0))<1e-12);
+        CHECK(std::abs(-scaled_care.K(0,0)+1.0)<1e-12);
+    }
+    ContinuousStateSpace cross_plant=cm;
+    cross_plant.A(0,0)=0.25;
+    // Exact P=1, K=1.5, pole=-1.25 for Q=1.75, N=.5, R=1.
+    for (int exponent : {-900,900}) {
+        const double scale=std::scalbn(1.0,exponent);
+        const auto cross_care=care(cross_plant,Matrix::Constant(1,1,1.75*scale),
+                                   Matrix::Constant(1,1,scale),Matrix::Constant(1,1,0.5*scale));
+        CHECK(cross_care.complete() && cross_care.residual<1e-12);
+        CHECK(std::abs(cross_care.P(0,0)/scale-1.0)<1e-12);
+        CHECK(std::abs(cross_care.K(0,0)-1.5)<1e-12);
+        CHECK(std::abs(0.25-cross_care.K(0,0)+1.25)<1e-12);
+    }
+    // Common-cost normalization is not a waiver of the genuinely small
+    // spectral gap, and an unrepresentably large original P still fails.
+    for (int exponent : {-600,600}) {
+        const double scale=std::scalbn(1.0,exponent);
+        const auto small_gap=care(cm,Matrix::Constant(1,1,1e-24*scale),Matrix::Constant(1,1,scale));
+        CHECK(!small_gap.complete());
+    }
+    ContinuousStateSpace large_value=cm;
+    large_value.A(0,0)=2.0;
+    const auto outside=care(large_value,Matrix::Constant(1,1,std::numeric_limits<double>::max()),
+                            Matrix::Constant(1,1,std::numeric_limits<double>::max()));
+    CHECK(outside.status==NumericalStatus::numerical_failure && !outside.complete());
+    // Unforced stable system also supports finite value in large state-cost units.
+    ContinuousStateSpace no_input{Matrix::Constant(1,1,-1.0),Matrix(1,0),Matrix(0,1),Matrix(0,0)};
+    const auto autonomous=care(no_input,Matrix::Constant(1,1,0x1p600),Matrix(0,0));
+    CHECK(autonomous.complete() && autonomous.K.rows()==0);
+    CHECK(std::abs(autonomous.P(0,0)/0x1p600-0.5)<1e-12);
+    // The full equation vanishes only for P=Q/2. Formerly an absolute
+    // residual floor accepted P=0 for these representable tiny solutions.
+    ContinuousStateSpace tiny=cm;
+    tiny.A(0,0)=-1.0; tiny.B(0,0)=0.0;
+    const double d=std::numeric_limits<double>::denorm_min();
+    for (double q : {2*d,4*d}) {
+        const auto small=care(tiny,Matrix::Constant(1,1,q),Matrix::Constant(1,1,0x1p-900));
+        CHECK(small.complete() && small.P(0,0)==q/2.0 && small.residual<1e-12);
+    }
+    const auto unrepresentable=care(tiny,Matrix::Constant(1,1,d),Matrix::Constant(1,1,0x1p-900));
+    CHECK(!unrepresentable.complete());
+    // Strictly stable weakly weighted scalar control: the subtraction
+    // (-1+sqrt(1+q)) rounds to zero, while q/(1+sqrt(1+q)) is accurate.
+    tiny.B(0,0)=1.0;
+    const auto small_control=care(tiny,Matrix::Constant(1,1,1e-200),Matrix::Ones(1,1));
+    CHECK(small_control.complete() && small_control.residual<1e-12);
+    CHECK(std::abs(small_control.P(0,0)/5e-201-1.0)<1e-12);
+    CHECK(std::abs(small_control.K(0,0)/5e-201-1.0)<1e-12);
+
+
+
     Matrix certified_continuous_A(2, 2), certified_discrete_A(2, 2);
     certified_continuous_A << -0.45, 0.02, 0.01, -0.55;
     certified_discrete_A << 0.60, 0.02, 0.01, 0.55;
@@ -271,6 +670,18 @@ int main() try {
     CHECK((coupled_care.P - Matrix::Identity(3, 3)).norm() < 2e-12);
     CHECK((coupled_care.K - planted_K).norm() < 2e-12);
     CHECK((planted_A - planted_B * coupled_care.K - planted_closed).norm() < 2e-12);
+    for (int exponent : {-600,600}) {
+        const double scale=std::scalbn(1.0,exponent);
+        const auto scaled=care(planted,scale*planted_Q,scale*planted_R,scale*planted_N);
+        CHECK(scaled.complete() && scaled.residual<2e-12);
+        const Matrix actual=scaled.P/scale;
+        CHECK((actual-Matrix::Identity(3,3)).norm()<2e-12);
+        CHECK((scaled.K-planted_K).norm()<2e-12);
+        const Matrix residual=planted_A.transpose()*actual+actual*planted_A+planted_Q-
+                              (actual*planted_B+planted_N)*scaled.K;
+        CHECK(residual.norm()<1e-11);
+    }
+
 
     // Weak control authority gives a large value matrix despite well-separated
     // closed-loop poles. Check the original equation after the second solve.

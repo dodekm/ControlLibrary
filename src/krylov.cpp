@@ -1,5 +1,7 @@
 #include <control_library/krylov.hpp>
 
+#include "quadratic_cost_accumulator.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -22,12 +24,15 @@ double stable_norm(const Vector& value) {
     return value.stableNorm();
 }
 
-double relative_tolerance_bound(double relative_tolerance, const Vector& right_hand_side) {
+double relative_tolerance_bound(double relative_tolerance, const Vector& right_hand_side,
+                                bool& subnormal_rhs) {
     if (relative_tolerance == 0.0)
         return 0.0;
     const double norm = stable_norm(right_hand_side);
-    if (std::isfinite(norm))
+    if (std::isfinite(norm)) {
+        subnormal_rhs = norm != 0.0 && norm <= std::numeric_limits<double>::min();
         return relative_tolerance * norm;
+    }
 
     // The full norm can overflow even though the requested fraction is finite.
     const double scale = right_hand_side.cwiseAbs().maxCoeff();
@@ -36,6 +41,43 @@ double relative_tolerance_bound(double relative_tolerance, const Vector& right_h
     const double tolerance_fraction = std::frexp(relative_tolerance, &tolerance_exponent);
     const double fraction = scale_fraction * tolerance_fraction * (right_hand_side / scale).norm();
     return std::scalbn(fraction, scale_exponent + tolerance_exponent);
+}
+
+// Near underflow, a rounded norm and a rounded tolerance can be identical
+// even when the underlying residual is too large. Retain exponent-separated
+// magnitudes for the stopping comparison; the diagnostic remains binary64.
+struct ScaledMagnitude {
+    double fraction;
+    int exponent;
+};
+
+ScaledMagnitude magnitude(double value, int exponent = 0) {
+    int adjustment = 0;
+    const double fraction = std::frexp(value, &adjustment);
+    return {fraction, exponent + adjustment};
+}
+
+ScaledMagnitude scaled_vector_norm(const Vector& value) {
+    const double scale = value.cwiseAbs().maxCoeff();
+    if (scale == 0.0)
+        return {0.0, 0};
+    const auto units = magnitude(scale);
+    // Divide each component by the scale, not by multiplying with its
+    // reciprocal (which is unrepresentable for sufficiently small scales).
+    const double norm = value.unaryExpr([scale](double x) { return x / scale; }).norm();
+    return magnitude(units.fraction * norm, units.exponent);
+}
+
+ScaledMagnitude multiply(ScaledMagnitude a, ScaledMagnitude b) {
+    return magnitude(a.fraction * b.fraction, a.exponent + b.exponent);
+}
+
+bool magnitude_leq(ScaledMagnitude a, ScaledMagnitude b) {
+    if (a.fraction == 0.0)
+        return true;
+    if (b.fraction == 0.0)
+        return false;
+    return a.exponent == b.exponent ? a.fraction <= b.fraction : a.exponent < b.exponent;
 }
 
 bool apply_checked(const KrylovOperator& op, const Vector& input, Vector& output,
@@ -59,24 +101,22 @@ struct ScaledProduct {
 
 ScaledProduct inner_product(const Vector& a, const Vector& b) {
     const double raw = a.dot(b);
-    if (std::isnormal(raw)) {
+    if (std::isnormal(raw) && raw > 0.0) {
         return {raw, 0};
     }
-    ScaledProduct sum{0, 0};
+    // Before reporting nonpositive curvature or preconditioning, recover the
+    // exact signed product sum. Rescaling alone can lose a small positive tail
+    // between large cancelling terms. The scaled result also preserves
+    // products and sums outside the ordinary double range for PCG's ratios.
+    using Sum = detail::QuadraticCostAccumulator;
+    Sum sum;
     for (Eigen::Index i = 0; i < a.size(); ++i) {
-        if (a[i] == 0 || b[i] == 0) {
-            continue;
+        if (a[i] != 0. && b[i] != 0.) {
+            sum.add(Sum::split(a[i]), Sum::split(b[i]), 1., false);
         }
-        int ea, eb;
-        const double term = std::frexp(a[i], &ea) * std::frexp(b[i], &eb);
-        const int exponent = ea + eb;
-        if (sum.value == 0 || exponent > sum.exponent) {
-            sum.value = std::ldexp(sum.value, sum.exponent - exponent);
-            sum.exponent = exponent;
-        }
-        sum.value += std::ldexp(term, exponent - sum.exponent);
     }
-    return sum;
+    const auto exact = sum.finish_scaled();
+    return {exact.fraction, exact.exponent};
 }
 
 ScaledProduct scaled_ratio(ScaledProduct a, ScaledProduct b) {
@@ -132,13 +172,35 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
 
     ConjugateGradientResult result;
     result.solution = options.initial_guess.size() ? options.initial_guess : Vector::Zero(n);
-    const double relative_bound = relative_tolerance_bound(options.relative_tolerance, right_hand_side);
+    bool subnormal_rhs = false;
+    const double relative_bound =
+        relative_tolerance_bound(options.relative_tolerance, right_hand_side, subnormal_rhs);
     if (!std::isfinite(relative_bound)) {
         result.breakdown = Breakdown::arithmetic_failure;
         return result;
     }
     const double tolerance = std::max(options.absolute_tolerance, relative_bound);
     Vector residual(n), direction(n), image(n), work(n);
+    // A subnormal RHS norm also needs the scaled test when a large relative
+    // tolerance subsequently brings the bound back into the normal range.
+    // If even the rounded bound is zero, every nonzero represented residual
+    // exceeds the exact bound too; the existing zero test suffices.
+    const bool scaled_stopping = tolerance > 0.0 &&
+        (subnormal_rhs || tolerance <= std::numeric_limits<double>::min());
+    ScaledMagnitude scaled_threshold{0.0, 0};
+    if (scaled_stopping) {
+        scaled_threshold = magnitude(options.absolute_tolerance);
+        if (options.relative_tolerance != 0.0) {
+            const auto relative = multiply(scaled_vector_norm(right_hand_side),
+                                           magnitude(options.relative_tolerance));
+            if (magnitude_leq(scaled_threshold, relative))
+                scaled_threshold = relative;
+        }
+    }
+    const auto meets_tolerance = [&](double norm) {
+        return scaled_stopping ? magnitude_leq(scaled_vector_norm(residual), scaled_threshold)
+                               : norm <= tolerance;
+    };
     auto refresh_residual = [&](const Vector& iterate) {
         if (!apply_checked(apply_operator, iterate, image, result.operator_applications)) {
             result.breakdown = Breakdown::operator_failure;
@@ -160,7 +222,7 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
     const auto& precondition = options.inverse_preconditioner;
     ScaledProduct previous{0, 0};
     bool restart = true;
-    bool converged = result.residual_norm <= tolerance;
+    bool converged = meets_tolerance(result.residual_norm);
     while (result.iterations < options.maximum_iterations && !converged) {
         if (precondition &&
             !apply_checked(precondition, residual, work, result.preconditioner_applications)) {
@@ -236,7 +298,7 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
                 return result;
             result.solution.swap(work);
             ++result.iterations;
-            converged = result.residual_norm <= tolerance;
+            converged = meets_tolerance(result.residual_norm);
             restart = true;
             if (!converged && result.iterations < options.maximum_iterations)
                 ++result.residual_restarts;
@@ -247,12 +309,12 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
         result.residual_norm = std::numeric_limits<double>::quiet_NaN();
         // Do not accept the recurrence alone. A failed check starts a new
         // Krylov sequence with the recomputed residual and the remaining budget.
-        restart = estimate <= tolerance || result.iterations == options.maximum_iterations;
+        restart = meets_tolerance(estimate) || result.iterations == options.maximum_iterations;
         if (restart) {
             if (!refresh_residual(result.solution)) {
                 return result;
             }
-            converged = result.residual_norm <= tolerance;
+            converged = meets_tolerance(result.residual_norm);
             if (!converged && result.iterations < options.maximum_iterations) {
                 ++result.residual_restarts;
             }

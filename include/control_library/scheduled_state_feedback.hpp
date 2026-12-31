@@ -17,8 +17,9 @@ struct ScheduledFeedbackPoint {
     Matrix K; ///< m-by-n gain in common physical state/input coordinates.
     Vector bias; ///< m-vector, zero when offsets were omitted.
     double parameter_used{0.}; ///< Original parameter or clamped endpoint.
-    Eigen::Index lower_knot{0},upper_knot{0}; ///< Equal for exact or clamped knot.
-    bool clamped{false};
+    Eigen::Index lower_knot{0}; ///< Lower bracketing knot index; equal to upper_knot for exact or clamped knot.
+    Eigen::Index upper_knot{0}; ///< Upper bracketing knot index; equal to lower_knot for exact or clamped knot.
+    bool clamped{false}; ///< Whether an out-of-interval coordinate was clamped to an endpoint.
 };
 
 /// Immutable one-dimensional bounded gain table. Construct from successful
@@ -39,11 +40,18 @@ class ScheduledStateFeedback {
     /// only at that coordinate, unless endpoint clamp is explicitly selected.
     /// Throws std::invalid_argument for shape, order or domain errors; unsupported
     /// detected arithmetic throws std::runtime_error.
+    /// @param knots Finite strictly increasing table coordinates, in schedule order.
+    /// @param gains One finite m-by-n gain in common physical coordinates per knot.
+    /// @param biases Optional finite m-vector affine bias per knot; empty means zero bias.
     ScheduledStateFeedback(Vector knots, std::vector<Matrix> gains, std::vector<Vector> biases = {});
 
+    /// @return Borrow the ordered schedule coordinates.
     const Vector& knots() const noexcept { return knots_; }
+    /// @return Physical state dimension (gain column count), or zero if the gain list is empty.
     Eigen::Index state_dimension() const noexcept { return gains_.empty()?0:gains_.front().cols(); }
+    /// @return Physical input dimension (gain row count), or zero if the gain list is empty.
     Eigen::Index input_dimension() const noexcept { return gains_.empty()?0:gains_.front().rows(); }
+    /// @return Whether explicit biases were supplied (irrespective of their values).
     bool has_bias() const noexcept { return !biases_.empty(); }
 
     /// Interpolate coefficientwise in the closed interval. At exact knots,
@@ -52,6 +60,9 @@ class ScheduledStateFeedback {
     /// Nonfinite coordinate or invalid policy throws std::invalid_argument.
     /// Default rejection outside the interval throws std::out_of_range;
     /// explicit clamp returns the endpoint and sets clamped=true.
+    /// @param parameter Finite schedule coordinate to evaluate.
+    /// @param boundary Policy for finite coordinates outside the knot interval.
+    /// @return Represented scheduled gain, bias, coordinate and bracketing indices.
     ScheduledFeedbackPoint evaluate(double parameter, ScheduleBoundary boundary = ScheduleBoundary::reject) const;
 
     /// Compute u=bias-K*x using the same represented scheduled coefficients
@@ -60,6 +71,10 @@ class ScheduledStateFeedback {
     /// rounded control; this does not assert exact-real output representability
     /// or certify control accuracy relative to the ideal unrounded interpolation.
     /// The table has no mutable state and a failed query changes nothing.
+    /// @param parameter Finite schedule coordinate for gain and bias interpolation.
+    /// @param state Finite physical state vector with state_dimension() entries.
+    /// @param boundary Policy for finite coordinates outside the knot interval.
+    /// @return Represented affine control vector in common physical input coordinates.
     Vector control(double parameter, const Vector& state,
                    ScheduleBoundary boundary = ScheduleBoundary::reject) const;
 

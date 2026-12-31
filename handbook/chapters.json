@@ -1,0 +1,134 @@
+{
+  "chapter_source_root": ".",
+  "chapters": [
+    {
+      "actual_final_QA_sha256": "f909ff9194a57276db0d5f33c4089f7dc95f25a45bd12eada8a6aaa6594c9629",
+      "actual_focused_observed_record": "verification/scalar-root-actual.json",
+      "actual_standalone_pdf_sha256": "42794f3d10d1e198a1e8a85373560732175541eedb2eecc805029d40acadf8f0",
+      "body": "chapters/scalar-root/body.tex",
+      "example_cmake": "examples/scalar-root/CMakeLists.txt",
+      "example_source": "examples/scalar-root/example.cpp",
+      "method_id": "scalar_root.solve_scalar_root_bracketed",
+      "module_id": "scalar_root",
+      "references": [
+        "chapters/scalar-root/references.bib"
+      ],
+      "slug": "scalar-root",
+      "sources": {
+        "chapters/scalar-root/body.tex": "8873c68be26628a8d5bdb09a44bc76e27fc093af61264162c9818c68b2f32795",
+        "chapters/scalar-root/figures/scalar-root-trace.pdf": "1c9eae108f0207ce7b3b5c364fb161fda66d091feae1f520420222039cf84697",
+        "chapters/scalar-root/references.bib": "32ccd49e1e1f3afd724b504dd0fa16dbd29b95363ac1f61694a4c45b535e0a86",
+        "chapters/scalar-root/standalone.tex": "995334f08da89c7f61bcbcccbb24c0d6d69fe80e5dec18d68cd80983e6243368",
+        "examples/scalar-root/CMakeLists.txt": "51f4b6fff908afaed19c13cc18149a494977cda3f7088fdc64169d98bef5dd63",
+        "examples/scalar-root/README.md": "176b899e473e61de7cc07de43c19a9c69912bc2decd7be5b99bdaa48fb206ea0",
+        "examples/scalar-root/analytical-reference.csv": "65a40902c8508b95b357adcc570c8c6dc97de758255a47231b19e9125795c6a9",
+        "examples/scalar-root/analytical-reference.json": "34de3f4b18f023e1958216b96c92c2044540d6276b148afa01558c3129839258",
+        "examples/scalar-root/example.cpp": "3c4c44f08f209dfe28e307e89296848399cb62900982d298df75c7269c4e9e5b",
+        "examples/scalar-root/observed-terminal.csv": "e5704258e08349943a78b981d0a35b442e3cbd0deb0c5b9711a0aabfc29c21a6",
+        "examples/scalar-root/observed-trace.csv": "59231c0a760d5f7885856301f08a98682737fc1a57a9e0e2de0cf725215957e4",
+        "examples/scalar-root/plot_trace.py": "9057527532ea36a47b609f41cfa658824cd49b8dbda7685f6630757d7c4de36e",
+        "verification/scalar-root-actual.json": "3c0ab2b66af4be6f0097a5dbd3101248bbad0c639b2bb8c02b60177abd34d6b0",
+        "verification/scalar-root.json": "acd66e1a66872574e062f37a9ed16e5b87cdafad9e52e7402ad0e58300cbb56f"
+      },
+      "standalone": "chapters/scalar-root/standalone.tex",
+      "standalone_status": "HISTORICAL_ACTUAL_STRUCTURAL_AND_ALL_PAGE_VISUAL_QA_PASS",
+      "title": "Safeguarded scalar root finding",
+      "verification": "verification/scalar-root.json"
+    },
+    {
+      "actual_final_QA_sha256": "c22e41da32ee1657d51f7ca4cd68af71c0a97953e7f1b23b78d9abbf7bf24371",
+      "actual_focused_observed_record": "verification/yule-walker-focused-native.json",
+      "actual_native_scope": "Historical exact method focus and actual fresh strict public C++17 client reused verified prior owner, six checked cases, stdout marker only; no numerical native CSV, all-platform, timing or physical claims.",
+      "actual_standalone_pdf_pages": 10,
+      "actual_standalone_pdf_sha256": "2d6c3eee2382c8504ae884f30edb86f7ec4feb0a44da01b033e607dee71d0e94",
+      "body": "chapters/yule-walker/body.tex",
+      "example_source": "examples/yule-walker/example.cpp",
+      "method_id": "yule_walker.fit_yule_walker",
+      "module_id": "yule_walker",
+      "references": [
+        "chapters/yule-walker/references.bib"
+      ],
+      "slug": "yule-walker",
+      "sources": {
+        "chapters/yule-walker/body.tex": "04ec52e8bd128aca88d17ce394211787241b30af9d3cd1e89d7c08b85528691c",
+        "chapters/yule-walker/references.bib": "6abb036e0286a7d35a0184d81f534bd30e7f6027422ea64620caca45a5114792",
+        "chapters/yule-walker/standalone.tex": "df71926d4c80b746b54b63af488e8efc879f6eaeec927b9472481e1366782741",
+        "examples/yule-walker/README.md": "9235277c49f0e6596b616e1a57315b0558a25853d19a1bb3d791a70b91250743",
+        "examples/yule-walker/analytic-reference.csv": "4ff602f8f7c458072d2f663d0dcfdbeb8a2bda05880552c74d0d88f683e0922e",
+        "examples/yule-walker/example.cpp": "34b166299aa60b4b89f35f1acbbdec19b177628a5305897682da0e70655f9f37",
+        "verification/yule-walker-focused-native.json": "1e244e5440f84555a363acdc008f75d772d245c904978d8f7bc040cea813c64b",
+        "verification/yule-walker.json": "d6e638f7d7489106a4deba34d601131c0669bc9536f4970147c6c7529d8b9afa"
+      },
+      "standalone": "chapters/yule-walker/standalone.tex",
+      "standalone_status": "HISTORICAL_ACTUAL_STRUCTURAL_AND_ALL_PAGE_VISUAL_QA_PASS",
+      "title": "Covariance-based autoregressive prediction",
+      "verification": "verification/yule-walker.json"
+    },
+    {
+      "actual_final_QA_sha256": "29e863bfd20c99b1615ded8bf835e2fc91e161b439883f5d9169e84b75ec0a0a",
+      "actual_focused_observed_record": "verification/page-cusum-focused-inline-native.json",
+      "actual_native_scope": "Exact silent 564-byte strict public inline C++17 client linked with previously verified historical method owner. One scenario; four explicitly coded return-check groups, three action exit statuses zero; no success marker, measured numerical trace, or invented assertion count. Separate prior method focus/FENV/public consumer.",
+      "actual_standalone_pdf_pages": 8,
+      "actual_standalone_pdf_sha256": "d31981d65c1e0f41d7f2273ab77c3f300fa11a823a6011089ccd7ea668bd47f1",
+      "body": "chapters/page-cusum/body.tex",
+      "example_source": "examples/page-cusum/inline-example.cpp",
+      "method_id": "page_cusum.PageCusumDetector",
+      "module_id": "page_cusum",
+      "references": [
+        "chapters/page-cusum/references.bib",
+        "shared/embedded-method-primary-refs.bib"
+      ],
+      "slug": "page-cusum",
+      "sources": {
+        "chapters/page-cusum/analytical-reference.csv": "908467fda73738ab1b5e18b41128c8f60fe0eacfcfbdbbceaad4a0b16faeee13",
+        "chapters/page-cusum/body.tex": "e0575ad62223f9f7567d1673b882183cb77eb8e526740226476c1f25422cf11c",
+        "chapters/page-cusum/calibration-analytic-enumeration.csv": "1db1bf2b909889ec0ebb3ab325dfa7d83d1b799b1dd10528e93d45dc63938f6d",
+        "chapters/page-cusum/references.bib": "fd66f2e73d2c93121bafceaa4edf713c9db01730062a0d540e42d49576607c4e",
+        "chapters/page-cusum/standalone.tex": "1a716a70c1114474096ccbaf1278d32736bca18997db090bb77e843d3aa36a26",
+        "examples/page-cusum/inline-example.cpp": "0bdd7a8df7710dc7591f3a775bbc8e7b3eb78bc6fa3e0b54d3cce689f1555678",
+        "verification/page-cusum.json": "646d9cb67ae3f282c8c88e0b908041b9861a0edc390879876db31fb11d52b4c9"
+      },
+      "standalone": "chapters/page-cusum/standalone.tex",
+      "standalone_status": "HISTORICAL_ACTUAL_STRUCTURAL_AND_ALL_PAGE_VISUAL_QA_PASS",
+      "title": "Two-sided tabular Page CUSUM",
+      "verification": "verification/page-cusum.json"
+    },
+    {
+      "actual_final_QA_sha256": "a130fb6173453e786518f2d47d842c02e7819b0bdfeb4b05933f6707a3134c16",
+      "actual_native_scope": "Exact delivered Arduino 0.2.0 package stock compile/link matrix of 17 examples on each of Uno AVR 1.8.8, Nucleo F446RE STM32 3.1.0, ESP32 Dev Module 3.3.12. No firmware upload, physical execution, observed stack/heap or full desktop availability guarantee.",
+      "actual_standalone_pdf_pages": 6,
+      "actual_standalone_pdf_sha256": "d0be109655db9a059b7391f44987509ad5b76443240b258c0f8b712ed2513a9c",
+      "body": "chapters/arduino-embedded-profile/body.tex",
+      "example_source": null,
+      "method_id": "arduino.embedded_profile",
+      "module_id": "arduino.embedded_profile",
+      "references": [
+        "chapters/arduino-embedded-profile/refs.bib"
+      ],
+      "slug": "arduino-embedded-profile",
+      "sources": {
+        "chapters/arduino-embedded-profile/body.tex": "3d921ba6e381166bd50fbe05ae8c0864dfbc272b124f11a310d0f973f8f61b74",
+        "chapters/arduino-embedded-profile/refs.bib": "076614447eb77eedd9ac40b6dc84acbb3c5a34935b9b5f38ad0e47dd7d977fbc",
+        "chapters/arduino-embedded-profile/standalone.tex": "8e5da08d76012c407c21185e9a57b9986a16096bf493c50f46c214ae7e6dc89b",
+        "verification/arduino-embedded-profile.json": "fc5ce7f8c7c21cbc84d22bfdad9501f6bd62c17df15dd79894f051cea7ea797e"
+      },
+      "standalone": "chapters/arduino-embedded-profile/standalone.tex",
+      "standalone_status": "HISTORICAL_ACTUAL_STRUCTURAL_AND_ALL_PAGE_VISUAL_QA_PASS",
+      "title": "Embedded Arduino profiles",
+      "verification": "verification/arduino-embedded-profile.json"
+    }
+  ],
+  "language": "en",
+  "master": {
+    "sha256": "8883461b36306260e0986369035683070ff64f7d8ce78e02dbc6ef2981a109bf",
+    "source": "handbook.tex",
+    "status": "SOURCE_ONLY_NOT_SEPARATELY_BUILT_OR_VISUALLY_VERIFIED"
+  },
+  "schema": 1,
+  "shared_sources": {
+    "shared/embedded-method-primary-refs.bib": "ccb18bfc82eada4f706c63ff4ecf033889bec11e9b447d128e623f9c56e8f748",
+    "shared/macros.tex": "1fb4a3c9a906ae556d99d013814327fef142c5150b3bf7fd579cac2bee66d795",
+    "shared/preamble.tex": "712b62f3e201d01f8ad02691e7c4be6b790e5cf1c27538ca409733e5e9374c3e"
+  },
+  "title": "ControlLibrary Handbook"
+}

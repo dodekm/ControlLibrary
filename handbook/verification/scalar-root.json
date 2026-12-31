@@ -1,0 +1,132 @@
+{
+  "focused_native_example": {
+    "actual_native_receipt_sha256": "fbe353065b02adee0e80ae829b1c12bc3769df88ce77ab065b9d3e9e6db0fb6d",
+    "actual_runtime_readback_sha256": "df667c3559e031bb585c3b26d20747ddfe9d5fb07ee1e0afaffa2d98287c9c07",
+    "callback_zero_not_real_zero": true,
+    "independent_actual_runtime_peer_sha256": "99d0e4d4104021e1e0064957559a80f9bfb99f38edda0b1c40725b3cc1354ef3",
+    "observed_stage_record": "verification/scalar-root-actual.json",
+    "observed_stage_record_sha256": "3c0ab2b66af4be6f0097a5dbd3101248bbad0c639b2bb8c02b60177abd34d6b0",
+    "scope": "Historical exact Windows GCC/UCRT strict owner object and fresh public-only tutorial TU; actual 14 callback records and 4 terminal cases, exit zero. No full CTest, installed package, cross-platform or physical-process claim.",
+    "terminal_csv_sha256": "e5704258e08349943a78b981d0a35b442e3cbd0deb0c5b9711a0aabfc29c21a6",
+    "trace_csv_sha256": "59231c0a760d5f7885856301f08a98682737fc1a57a9e0e2de0cf725215957e4"
+  },
+  "historical_source_binding": {
+    "actual_pre_registration_manifest_LF_sha256": "ca48dd11ab0623935d167deeb52bdeb3e51fdd6141796c4956af7eb2a1a32942",
+    "actual_pre_registration_manifest_raw_sha256": "67446cc309d8aa24bf766fe4e1031c5505799c882231d71e542e4aee0ec9d323",
+    "actual_relevant_source_rechecked_before_verification": "S257 / 868 logical source files",
+    "canonical_relevant_raw_source_files": {
+      "docs/scalar-root.md": "10d26e4d3be7a455cbeba4ec5d8e30d4b92c804e643752b0230d3397a857a321",
+      "include/control_library/scalar_root.hpp": "b3f1064c876ac364e8fca797457f53add18ab9173eb5663705405f515f25e64d",
+      "include/control_library/types.hpp": "fe49fded6f0b67131e4b2b08f043cedd7cce359f14f973428484c3c9e905df38",
+      "src/quadratic_cost_accumulator.hpp": "cf41d6c744e7704cea9c23e1f9e50e4c0bae95d01e06fd58aaa24c0b660a8670",
+      "src/scalar_root.cpp": "ed393ac5b0f3b68e480b1581a86c3e01c5dd850c53d626a9d38fbad882211101",
+      "tests/test_scalar_root.cpp": "aa189a4b2f1eb8c2d86df564015b00c781ac2ab901083a05c4048b12de7370f1"
+    },
+    "historical_original_example_readme_sha256": "f5aa8ecb4b71e266263a600d2cbf54e3061689f6948e5e83766e4d62f838f75c",
+    "historical_original_source_stage_verification_sha256": "1b9465050e855c0e02002046c1c621785d8498baf6059ed2818c9cc991f7457d",
+    "notes": "All TeX-consumed inputs, example source, analytical and observed input data and vector figure are byte-identical to the accepted standalone stage. Only its non-TeX editorial example README and source-stage status record were superseded for distribution.",
+    "original_16_stage_members": {
+      "chapters/scalar-root/body.tex": {
+        "bytes": 19671,
+        "sha256": "8873c68be26628a8d5bdb09a44bc76e27fc093af61264162c9818c68b2f32795"
+      },
+      "chapters/scalar-root/figures/scalar-root-trace.pdf": {
+        "bytes": 4278,
+        "sha256": "1c9eae108f0207ce7b3b5c364fb161fda66d091feae1f520420222039cf84697"
+      },
+      "chapters/scalar-root/references.bib": {
+        "bytes": 728,
+        "sha256": "32ccd49e1e1f3afd724b504dd0fa16dbd29b95363ac1f61694a4c45b535e0a86"
+      },
+      "chapters/scalar-root/standalone.tex": {
+        "bytes": 610,
+        "sha256": "995334f08da89c7f61bcbcccbb24c0d6d69fe80e5dec18d68cd80983e6243368"
+      },
+      "examples/scalar-root/CMakeLists.txt": {
+        "bytes": 347,
+        "sha256": "51f4b6fff908afaed19c13cc18149a494977cda3f7088fdc64169d98bef5dd63"
+      },
+      "examples/scalar-root/README.md": {
+        "bytes": 2930,
+        "sha256": "f5aa8ecb4b71e266263a600d2cbf54e3061689f6948e5e83766e4d62f838f75c"
+      },
+      "examples/scalar-root/analytical-reference.csv": {
+        "bytes": 396,
+        "sha256": "65a40902c8508b95b357adcc570c8c6dc97de758255a47231b19e9125795c6a9"
+      },
+      "examples/scalar-root/analytical-reference.json": {
+        "bytes": 2072,
+        "sha256": "34de3f4b18f023e1958216b96c92c2044540d6276b148afa01558c3129839258"
+      },
+      "examples/scalar-root/example.cpp": {
+        "bytes": 3201,
+        "sha256": "3c4c44f08f209dfe28e307e89296848399cb62900982d298df75c7269c4e9e5b"
+      },
+      "examples/scalar-root/observed-terminal.csv": {
+        "bytes": 318,
+        "sha256": "e5704258e08349943a78b981d0a35b442e3cbd0deb0c5b9711a0aabfc29c21a6"
+      },
+      "examples/scalar-root/observed-trace.csv": {
+        "bytes": 492,
+        "sha256": "59231c0a760d5f7885856301f08a98682737fc1a57a9e0e2de0cf725215957e4"
+      },
+      "examples/scalar-root/plot_trace.py": {
+        "bytes": 7256,
+        "sha256": "9057527532ea36a47b609f41cfa658824cd49b8dbda7685f6630757d7c4de36e"
+      },
+      "shared/macros.tex": {
+        "bytes": 369,
+        "sha256": "1fb4a3c9a906ae556d99d013814327fef142c5150b3bf7fd579cac2bee66d795"
+      },
+      "shared/preamble.tex": {
+        "bytes": 697,
+        "sha256": "712b62f3e201d01f8ad02691e7c4be6b790e5cf1c27538ca409733e5e9374c3e"
+      },
+      "verification/scalar-root-actual.json": {
+        "bytes": 2549,
+        "sha256": "3c0ab2b66af4be6f0097a5dbd3101248bbad0c639b2bb8c02b60177abd34d6b0"
+      },
+      "verification/scalar-root.json": {
+        "bytes": 3367,
+        "sha256": "1b9465050e855c0e02002046c1c621785d8498baf6059ed2818c9cc991f7457d"
+      }
+    },
+    "original_chapter_source_snapshot": "S256",
+    "verified_stage_source_manifest_sha256": "7ffe8be23b3832d61a0b44f2c06fda7c554b1642eaec669a621eb221114f425c"
+  },
+  "method_id": "scalar_root.solve_scalar_root_bracketed",
+  "observed_vector_figure": {
+    "actual_generation_proof_sha256": "05f5503e2c92e0e11105d4c6f638000e2eddd65ef1003d0f02e560522ed4ddcd",
+    "bytes": 4278,
+    "independent_vector_geometry_proof_sha256": "212f3fb5e941201ea33e5d404d57cb14f2027c6e21f15e2ad8516725f501dd29",
+    "path": "chapters/scalar-root/figures/scalar-root-trace.pdf",
+    "sha256": "1c9eae108f0207ce7b3b5c364fb161fda66d091feae1f520420222039cf84697"
+  },
+  "schema": 1,
+  "scope_limits": [
+    "Historical focused owner and tutorial evidence only, not current full library build or CTest.",
+    "Historical actual standalone TeX and visual acceptance only; master, new toolchains and edited sources need separate validation.",
+    "No private host paths or internal raw logs are included."
+  ],
+  "standalone_pdf": {
+    "actual_build_receipt_sha256": "fb2d12ca14defab7d48f351a30dce2d34b123e6d8559ecd4d350161e5b74b248",
+    "actual_clean_render_receipt_sha256": "8b16fb9feb788a4780178f56879a8a74af0c4c162e3391ce573e5eaf8b797623",
+    "actual_final_structural_visual_QA_sha256": "f909ff9194a57276db0d5f33c4089f7dc95f25a45bd12eada8a6aaa6594c9629",
+    "actual_manual_all_page_review_sha256": "712bcad01b559063ae31a46e8d23542f365e13ea2477c316a8361a2e9a741054",
+    "all_11_pages_visual_reviewed": true,
+    "artifact_name": "scalar-root.pdf",
+    "bytes": 325746,
+    "notes": "The digest identifies the accepted historical PDF artifact. Raw internal action logs and the full generated chapter are intentionally not bundled. Identical PDF bytes across TeX/toolchain versions are not promised.",
+    "pages": 11,
+    "render_dpi": 150,
+    "renderer": "PyMuPDF-1.28.2",
+    "sha256": "42794f3d10d1e198a1e8a85373560732175541eedb2eecc805029d40acadf8f0",
+    "source_archive_includes_generated_chapter_pdf": false,
+    "strict_TeX_BibTeX_final_checks_passed": true
+  },
+  "status": "ACTUAL_FOCUSED_EXAMPLE_AND_EXACT_STANDALONE_PDF_STRUCTURAL_VISUAL_PASS",
+  "unified_master": {
+    "path": "handbook.tex",
+    "status": "SOURCE_ONLY_NOT_SEPARATELY_BUILT_OR_VISUALLY_VERIFIED"
+  }
+}

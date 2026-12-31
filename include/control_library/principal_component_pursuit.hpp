@@ -32,10 +32,10 @@ struct PrincipalComponentPursuitOptions {
 /// @brief Accepted feasible-pair and dual numerical bounds in explicit units.
 /// @ingroup cl_identification
 struct PrincipalComponentPursuitResult {
-    /// Normalized represented decomposition: M ~= 2^data_exponent*(low_rank+sparse).
-    /// The sparse part is corrected from the original normalized M minus
-    /// the published low-rank matrix before objective evaluation.
-    Matrix low_rank,sparse;
+    /// Normalized represented low-rank component: M ~= 2^data_exponent*(low_rank+sparse).
+    Matrix low_rank;
+    /// Normalized represented sparse component corrected from original normalized M minus the published low-rank matrix before objective evaluation.
+    Matrix sparse;
     /// Dimensionless dual matrix for the equality-constrained convex objective.
     Matrix dual;
     int data_exponent{}; ///< Exact common binary input scale.
@@ -43,20 +43,20 @@ struct PrincipalComponentPursuitResult {
     /// Objective bounds in scaled normalized data units. Both share the
     /// objective exponent (physical objective additionally scales by data_exponent).
     int objective_exponent{};
-    double scaled_primal_upper{std::numeric_limits<double>::infinity()};
-    double scaled_dual_lower{};
+    double scaled_primal_upper{std::numeric_limits<double>::infinity()}; ///< Computed numerical primal objective upper estimate, in units of 2^objective_exponent of normalized data.
+    double scaled_dual_lower{}; ///< Computed numerical dual objective lower estimate in the same units; not a formal interval certificate.
     double relative_gap{std::numeric_limits<double>::infinity()}; ///< (upper-lower)/upper.
-    /// Original normalized raw iteration residual and returned pair residual,
-    /// each divided by original normalized Frobenius norm.
+    /// Original normalized raw iteration residual divided by original normalized Frobenius norm.
     double raw_relative_feasibility{std::numeric_limits<double>::infinity()};
+    /// Returned represented pair residual divided by original normalized Frobenius norm.
     double relative_feasibility{std::numeric_limits<double>::infinity()};
-    /// Outward numerical feasibility estimates used for acceptance, with
-    /// norm reduction and range margins. Not formal interval bounds.
+    /// Outward numerical estimate for raw relative feasibility with norm reduction and range margins; not a formal interval bound.
     double raw_relative_feasibility_upper{std::numeric_limits<double>::infinity()};
+    /// Outward numerical estimate for returned-pair relative feasibility, checked for acceptance; not a formal interval bound.
     double relative_feasibility_upper{std::numeric_limits<double>::infinity()};
-    /// Computed upper estimate for dual spectral norm and exact represented
-    /// maximum absolute dual entry. These are numerical certificate checks.
+    /// Computed upper estimate for dual spectral norm, evaluated for numerical acceptance.
     double dual_spectral_upper{std::numeric_limits<double>::infinity()};
+    /// Exact represented maximum absolute dual entry, evaluated for numerical acceptance.
     double dual_maximum_absolute{std::numeric_limits<double>::infinity()};
     /// Retained singular directions from the last accepted proximal update
     /// (not a proof of exact rank of the represented matrix).
@@ -67,9 +67,9 @@ struct PrincipalComponentPursuitResult {
     /// Iteration of the returned certificate (zero for the feasible
     /// initialization or an analytic endpoint).
     std::size_t certificate_iteration{};
-    /// Actual SVD attempts, certificate attempts and exceptional original
-    /// residual reductions.
-    std::size_t svd_factorizations{},certificate_checks{},exact_residual_entries{};
+    std::size_t svd_factorizations{}; ///< Actual attempted SVD factorizations.
+    std::size_t certificate_checks{}; ///< Actual attempted numerical objective and feasibility checks.
+    std::size_t exact_residual_entries{}; ///< Exceptional exact original residual reductions completed.
     std::size_t tracked_workspace_entries{}; ///< Checked dense entry count.
     bool verified_certificate{}; ///< Returned matrices have evaluated numerical bounds.
     NumericalStatus status{NumericalStatus::numerical_failure}; ///< Termination status.

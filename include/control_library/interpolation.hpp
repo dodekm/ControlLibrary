@@ -28,24 +28,31 @@ class PchipInterpolator {
     /// @throws std::invalid_argument If the input dimensions, order or values are invalid.
     PchipInterpolator(Vector knots, Matrix samples);
 
-    /// @brief Borrow the original, strictly increasing sample coordinates.
+    /// @return Borrow the original, strictly increasing sample coordinates.
     const Vector& knots() const noexcept { return knots_; }
-    /// @brief Number of independent sample channels.
+    /// @return Number of independent sample channels.
     Eigen::Index channels() const noexcept { return samples_.cols(); }
 
     /// @brief Evaluate all channels at a finite coordinate in the closed knot interval.
+    /// @param coordinate Finite physical query within the closed knot interval.
+    /// @return Interpolated values, one per independent sample channel.
     /// @throws std::invalid_argument If the coordinate is not finite.
     /// @throws std::out_of_range If the coordinate lies outside the closed knot interval.
     Vector evaluate(double coordinate) const;
     /// @brief Evaluate the continuous first derivative in coordinate units.
+    /// @param coordinate Finite physical query within the closed knot interval.
+    /// @return Interpolated first derivatives, one per independent sample channel.
     /// @throws std::invalid_argument If the coordinate is not finite.
     /// @throws std::out_of_range If the coordinate lies outside the closed knot interval.
     /// @throws std::overflow_error If a derivative is outside binary64 range.
     Vector derivative(double coordinate) const;
     /// @brief Evaluate a batch, retaining input order and repeated query coordinates.
+    /// @param coordinates Finite physical queries within the closed knot interval; may be empty or unsorted.
     /// @return One row per query and one column per channel, even for an empty batch.
     Matrix evaluate(const Vector& coordinates) const;
     /// @brief Evaluate derivatives for a batch; same shape and checks as evaluate.
+    /// @param coordinates Finite physical queries within the closed knot interval; may be empty or unsorted.
+    /// @return One row of derivatives per query and one column per channel, even for an empty batch.
     Matrix derivative(const Vector& coordinates) const;
 
   private:

@@ -1,5 +1,7 @@
 # Bracketed scalar root finding
 
+For the textbook derivation, runnable public-only tutorial and separately labeled analytical/observed data, see `handbook/README.md` in the source checkout or source distribution. The exact historical standalone chapter PDF passed structural and all-page visual verification; the desktop library build and installed-package consumer remain separate evidence.
+
 `solve_scalar_root_bracketed` solves a scalar equation `f(x)=0` on a finite interval, without derivatives. Applications include one-dimensional equilibrium and parameter calibration equations, locating a crossing of a continuous response, and computing scalar multipliers from monotone residual equations.
 
 The initial endpoints must have opposite residual signs or include a sampled zero. The function must be deterministic and continuous on the interval. Continuity then guarantees that a retained sign-changing interval contains a root. Unlike an unsafeguarded Newton or secant iteration, no evaluation is allowed outside the original bounds.

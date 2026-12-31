@@ -1,0 +1,9 @@
+#pragma once
+#if defined(__AVR__)
+# if !defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
+#  error "Include ControlLibraryEigen.h before AVR Eigen/compat headers"
+# endif
+# include <control_library/arduino/avr_eigen_std.hpp>
+#else
+# include_next <functional>
+#endif

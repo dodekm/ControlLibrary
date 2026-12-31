@@ -49,31 +49,38 @@ struct FrequentDirectionsResult {
     /// Multiply B by 2^data_exponent for the mathematical physical sketch.
     Matrix sketch;
     int data_exponent{}; ///< Exact common scale of accepted original data.
-    /// Physical variable count, target sketch rows, allocated and peak buffered rows.
-    Eigen::Index columns{},requested_sketch_rows{},buffer_capacity{},peak_buffer_rows{};
-    std::size_t accepted_rows{},svd_factorizations{},compressions{}; ///< Actual prefix/work counts.
+    Eigen::Index columns{}; ///< Number of physical variables (columns) per input row.
+    Eigen::Index requested_sketch_rows{}; ///< Requested maximum retained sketch rows.
+    Eigen::Index buffer_capacity{}; ///< Allocated internal row-buffer capacity.
+    Eigen::Index peak_buffer_rows{}; ///< Largest number of buffered rows observed.
+    std::size_t accepted_rows{}; ///< Number of original rows accepted before termination.
+    std::size_t svd_factorizations{}; ///< Actual attempted SVD factorizations, counted against the compression budget.
+    std::size_t compressions{}; ///< Completed buffer compressions, including zero-buffer collapse without SVD.
     std::size_t tracked_workspace_entries{}; ///< Tracked dense entry cap use, not RSS.
-    /// Norms of accepted original data and represented final sketch.
-    double scaled_input_norm{},scaled_sketch_norm{};
+    double scaled_input_norm{}; ///< Frobenius norm of accepted original data in normalized units.
+    double scaled_sketch_norm{}; ///< Frobenius norm of the represented final sketch in normalized units.
     /// Root of the sum of removed squared singular thresholds, in
     /// normalized units. Its square is the exact-arithmetic directional
     /// covariance shrink bound for the ideal algorithm.
     double shrinkage_root{};
-    /// Roots of computed numerical covariance upper and negative-side
-    /// allowances, including local decomposition and conversion defects.
-    /// These are numerical estimates, not formal interval certificates.
-    double covariance_error_upper_root{},covariance_negative_allowance_root{};
+    /// Root of the computed covariance upper error estimate, including ideal shrinkage and numerical allowances.
+    /// This is a numerical estimate, not a formal interval certificate.
+    double covariance_error_upper_root{};
+    /// Root of the computed negative-side numerical covariance allowance, including local decomposition and conversion defects.
+    /// This is a numerical estimate, not a formal interval certificate.
+    double covariance_negative_allowance_root{};
     /// Signed original squared-energy loss divided by original input energy,
     /// using separately accumulated represented original/sketch squares.
     double energy_loss_fraction{};
-    /// Roots of positive signed energy loss or numerical energy gain,
-    /// preserving tiny values whose squared fraction may round to zero.
-    double scaled_energy_loss_root{},scaled_energy_gain_root{};
-    /// Corresponding fractional sum of shrink thresholds and computed
-    /// numerical covariance allowance, both relative to input energy.
-    double shrinkage_fraction{},roundoff_fraction{};
-    /// Largest local relative decomposition, orthogonality and conversion defects.
-    double maximum_reconstruction_error{},maximum_orthogonality_error{},maximum_conversion_error{};
+    /// Root of positive signed energy loss in normalized units, preserving tiny values whose squared fraction may round to zero.
+    double scaled_energy_loss_root{};
+    /// Root of numerical energy gain in normalized units when signed energy loss is negative.
+    double scaled_energy_gain_root{};
+    double shrinkage_fraction{}; ///< Sum of squared shrink thresholds relative to original input energy.
+    double roundoff_fraction{}; ///< Computed numerical covariance allowance relative to original input energy.
+    double maximum_reconstruction_error{}; ///< Largest accepted local relative decomposition reconstruction defect.
+    double maximum_orthogonality_error{}; ///< Largest accepted local orthogonality defect.
+    double maximum_conversion_error{}; ///< Largest accepted local represented shrink conversion defect.
     bool verified_sketch{}; ///< Final numerical verification completed.
     NumericalStatus status{NumericalStatus::numerical_failure}; ///< Final status.
     std::string message; ///< Diagnostic explanation.
@@ -95,8 +102,13 @@ public:
     /// @throws std::length_error If tracked workspace cap is exceeded.
     explicit FrequentDirectionsAccumulator(Eigen::Index columns,const FrequentDirectionsOptions& options={});
     ~FrequentDirectionsAccumulator();
-    FrequentDirectionsAccumulator(FrequentDirectionsAccumulator&&) noexcept;
-    FrequentDirectionsAccumulator& operator=(FrequentDirectionsAccumulator&&) noexcept;
+    /// @brief Transfer ownership of the accumulator state without copying the input history.
+    /// @param other Accumulator whose state is transferred; a moved-from accumulator is not usable for append or finish.
+    FrequentDirectionsAccumulator(FrequentDirectionsAccumulator&& other) noexcept;
+    /// @brief Replace this accumulator by transferring another accumulator state.
+    /// @param other Accumulator whose state is transferred.
+    /// @return Reference to this accumulator.
+    FrequentDirectionsAccumulator& operator=(FrequentDirectionsAccumulator&& other) noexcept;
     FrequentDirectionsAccumulator(const FrequentDirectionsAccumulator&)=delete;
     FrequentDirectionsAccumulator& operator=(const FrequentDirectionsAccumulator&)=delete;
     /// @brief Append finite row batch to the current accepted prefix.

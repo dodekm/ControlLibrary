@@ -1,0 +1,298 @@
+\chapter{Two-sided tabular Page CUSUM}\label{ch:page-cusum}
+
+\section{Purpose and observation model}
+A streaming process residual may remain individually small even when its mean has
+changed persistently. Page's cumulative-sum scheme accumulates evidence of
+sustained excursions instead of testing each sample in isolation
+\cite{clPage1954ContinuousInspection}. In ControlLibrary,
+\clapi{PageCusumDetector} is a scalar, fixed-baseline, first-alarm detector.
+It is useful, for example, for examining the residual of a laboratory thermal
+model under a fixed reference condition. It is not a regression fit, an estimator
+of the unknown baseline, or an automatic safety interlock.
+
+Let $x_j$ denote the observation at zero-based index $j$, let $\mu$ be a fixed
+reference level, and let $k_+,k_-\geq0$ be allowances (sometimes called reference
+values). Use strictly positive thresholds $h_+,h_->0$. All five parameters
+have the same physical units as the scalar observation. Initialize
+$S_+(0)=S_-(0)=0$; after $n$ consumed observations, update from sample $x_n$ by
+\begin{equation}\label{eq:page-cusum-recurrence}
+\begin{aligned}
+ S_+(n+1)&=\max\{0,S_+(n)+x_n-\mu-k_+\},\\
+ S_-(n+1)&=\max\{0,S_-(n)+\mu-x_n-k_-\}.
+\end{aligned}
+\end{equation}
+The first inclusive crossing $S_+(n+1)\geq h_+$ or $S_-(n+1)\geq h_-$
+latches the alarm direction at index $n$. The count is then $n+1$.
+A zero update discards the corresponding past excursion. The negative statistic
+is a nonnegative magnitude, not a signed negative sum.
+
+\section{Derivation by running prefix minima}
+Write $d_j^+=x_j-\mu-k_+$ and $d_j^-=\mu-x_j-k_-$. For either sign, define
+$T(0)=0$ and $T(n)=\sum_{j=0}^{n-1}d_j$. The recurrence is equivalent to
+\begin{equation}\label{eq:page-cusum-prefix}
+ S(n)=T(n)-\min_{0\leq m\leq n}T(m)
+     =\max_{0\leq m\leq n}\sum_{j=m}^{n-1} d_j ,
+\end{equation}
+where the empty sum is zero. Indeed, assuming the identity at $n$,
+\[
+ \max\{0,S(n)+d_n\}
+ =T(n+1)-\min\!\left\{T(n+1),\min_{0\leq m\leq n}T(m)\right\}.
+\]
+The base case is $S(0)=0$. This proof supplies an independent batch
+reference for the streaming recurrence, without feeding rounded display values
+back into the state. It does not certify that the maximizing suffix starts at
+the true physical change instant.
+
+Two first crossings cannot occur at the same sample under these assumptions.
+Before an alarm both statistics are strictly below their own thresholds. To
+reach both positive thresholds in one update would require both increments to
+be strictly positive, contradicting
+$d_n^++d_n^-=-(k_++k_-)\leq0$. The implementation rejects a contradictory
+internal crossing before committing the update.
+
+\subsection{Interpreting the allowance in a specific statistical model}
+For an illustrative derivation only, suppose independent observations have
+normal distributions with common known variance $\sigma^2>0$. Compare the
+in-control mean $\mu$ with an upward alternative $\mu+\Delta$, $\Delta>0$.
+Expansion of the two squared terms in the log-density ratio gives
+\begin{equation}\label{eq:page-cusum-normal-model}
+ \log\frac{f_{\mu+\Delta}(x)}{f_\mu(x)}
+ =\frac{\Delta}{\sigma^2}\left(x-\mu-\frac{\Delta}{2}\right).
+\end{equation}
+Thus $k_+=\Delta/2$ makes the upward statistic, multiplied by
+$\Delta/\sigma^2$, the maximum log-likelihood ratio over suffixes (including
+the empty suffix) under this particular model. For a downward mean shift
+$-\Delta$, the corresponding expression is
+$(\Delta/\sigma^2)(\mu-x-\Delta/2)$ and $k_-=\Delta/2$.
+A likelihood-scale threshold $b$ would correspond to $h=b\sigma^2/\Delta$.
+This is a change of units, not a calibration rule for $b$.
+
+Increasing an allowance suppresses smaller sustained deviations; the expected
+upward increment at the in-control mean is $-k_+$, and at mean $\mu+\Delta$
+it is $\Delta-k_+$. Increasing the threshold requires more accumulated
+excursion. Neither relation alone determines false-alarm probabilities,
+average run length, or detection delay in a stochastic process. Correlation,
+nonstationarity, variance uncertainty, unequal sampling, and reference-model
+errors alter the interpretation. The caller must choose and validate both
+allowances and thresholds for the relevant process.
+
+\subsection{An exact calibration example: mean run length is not risk}
+\label{sec:page-cusum-run-length}
+Consider an abstract no-change sequence of independent fair observations
+$x_j\in\{-1,1\}$, with $\mu=0$, $k_+=k_-=1/2$ and $h_+=h_-=3/4$.
+A matching sign adds $1/2$ to its statistic; the opposite sign subtracts
+$3/2$ and resets it before crossing. One matching observation is insufficient,
+and two consecutive matching observations reach the threshold. In particular,
+the upward-only stopping rule (considered analytically, without the downward
+latch) stops at the first adjacent pair $++$. The library's actual two-sided
+rule stops at the first adjacent identical signs, $++$ or $--$.
+
+Let $T$ count the observations up to and including the first crossing, so an
+alarm at index $j$ has $T=j+1$. For the upward-only rule let $m_0$ be the expected
+additional observations when there is no preceding positive sign, and $m_1$
+when the last sign is positive but the threshold has not yet been reached.
+Conditioning on the next fair sign gives
+\[
+ m_0=1+\tfrac12 m_0+\tfrac12 m_1,\qquad
+ m_1=1+\tfrac12 m_0.
+\]
+Hence $\mathbb E[T]=m_0=6$. For the two-sided rule the first observation
+cannot cross. Each subsequent observation matches its predecessor with
+conditional probability $1/2$ until a match occurs, so the mean count is
+$1+2=3$. This is an exact mean run length in the specified fair model, not an
+estimate derived from simulator timing.
+
+For comparison, over the first three observations the upward-only event is
+$\{x_0=x_1=1\}\cup\{x_1=x_2=1\}$; its probability is
+$1/4+1/4-1/8=3/8$. The downward-only event also has probability $3/8$.
+They cannot both occur within three observations; the two-sided alarm
+probability is thus $3/4$. Combining the directional probabilities as if they
+were independent would instead give $1-(5/8)^2=39/64$, an incorrect answer.
+The two directions see the same data. The mean count and a chosen-horizon
+probability describe different aspects of the stopping-time distribution.
+
+Even the marginal observation distribution is insufficient. Let $Z$ be one
+fair random sign. The fully dependent sequence $x_j=Z$ alarms in exactly two
+observations. The alternating sequence $x_j=(-1)^jZ$ never alarms. Both have
+the same fair one-sample distributions as the independent model. Their
+chronology differs; their alarm laws consequently differ. This example does
+not supply calibrated thresholds for a real thermal process: it demonstrates
+why process dependence and the desired decision horizon must be specified.
+
+\section{Exact accumulation and displayed statistics}
+The public arithmetic contract applies to the real numbers represented by the
+supplied finite binary64 operands, not to inaccessible exact physical
+measurements. Instead of first forming a rounded residual $x_n-\mu$, the library
+places the observation, baseline and allowance separately into each signed
+fixed-capacity integer-product accumulator. A nonpositive exact statistic
+resets that accumulator. The threshold is subtracted in a temporary comparison,
+so the sign of the exact difference, not a rounded display, determines an
+inclusive crossing.
+
+Let $M$ be the largest finite binary64 value and $\eta=2^{-1074}$ its smallest
+positive subnormal. After $n$ consumed samples there are at most $3n$ individual
+finite terms per excursion, with at most one more for the threshold
+comparison. Each nonnegative magnitude total is less than $(3n+1)2^{1024}$;
+its smallest possible nonzero single contribution is at least $\eta$.
+The counter guard and the shared accumulator's fixed exponent span cover these
+bounds. Only copies are finalized destructively to extract sign or display.
+The detector retains bounded storage independent of observation count: one
+bounded allocation at construction, no allocation in an ordinary successful
+update, and explicit allocation for an independent copy. This is a storage
+and algorithmic statement, not a measured execution-time or real-time bound.
+
+\clapi{PageCusumStatistic} provides a nearest-even binary64 \clapi{value},
+a rounded normalized \clapi{fraction} and \clapi{exponent}, and the exact
+Boolean \nolinkurl{reaches_threshold}. When positive, the fraction represents an
+approximate mantissa in $[1/2,1)$, with the exponent kept separately. A value
+can be positive infinity even when the exact real statistic is finite. For
+example, take $\mu=-M$, $x_0=M$, $k_+=0$ and $h_+=M$. The exact upward
+excursion is $2M$, its display is positive infinity, and the upward crossing
+is valid. Its separate fraction and exponent are available. Conversely, a
+rounded value can already equal $h_+$ while the exact statistic lies below it;
+Table~\ref{tab:page-cusum-rounded-alias} demonstrates this distinction.
+
+\section{Public API and sample chronology}
+Include \nolinkurl{control_library/page_cusum.hpp} and link the existing
+ControlLibrary desktop implementation.
+
+Construct \nolinkurl{PageCusumOptions}
+with a finite baseline, nonnegative finite allowances, and finite strictly
+positive thresholds. The ordinary parameter constructor initializes the count
+and both excursions at zero. The result fields have these meanings:
+\begin{itemize}
+ \item \clapi{observations}: count of consumed observations since reset.
+ \item \clapi{consumed}: true only when this call accepted its observation into
+       the recurrence. It is false for a snapshot or a valid post-latch call.
+ \item \clapi{upward}, \clapi{downward}: the two statistics and their separate
+       exact crossing flags.
+ \item \clapi{alarm}: \nolinkurl{PageCusumAlarm::none},
+       \clapi{upward}, or \clapi{downward}.
+ \item \nolinkurl{first_alarm_observation}: optional zero-based crossing index;
+       a present index of zero is a valid first-sample alarm.
+\end{itemize}
+After the first alarm, \clapi{step} returns the same committed values with
+\clapi{consumed=false}; the count and first-alarm index do not advance.
+\clapi{snapshot()} performs no arithmetic. \clapi{reset()} clears both
+excursions, alarm and count while preserving the original parameters.
+Copies retain independent exact states. Moved-from objects support destruction
+or assignment, not another step. The class is not internally synchronized and
+has no time base: the caller determines observation order and sampling.
+
+\section{Worked example: a thermal residual}\label{sec:page-cusum-example}
+For illustrative, uncalibrated values $\mu=0$, $k_+=k_-=1/4$ and
+$h_+=h_-=1$, take two positive residuals of $3/4$ followed by $-10$.
+The first positive increment is $1/2$; the second reaches the threshold exactly.
+The third observation is not consumed. A minimal excerpt uses the same public
+calls and values as the existing consumer example:
+\begin{lstlisting}[language=C++]
+#include <control_library/page_cusum.hpp>
+int main() {
+    using namespace control_library;
+    PageCusumDetector d({0., .25, .25, 1., 1.});
+    const auto a = d.step(.75);
+    const auto b = d.step(.75);
+    const auto c = d.step(-10.);
+    if (!a.consumed || a.upward.value != .5)
+        return 1;
+    if (b.alarm != PageCusumAlarm::upward ||
+        !b.first_alarm_observation ||
+        *b.first_alarm_observation != 1)
+        return 2;
+    if (c.consumed || c.observations != 2)
+        return 3;
+    d.reset();
+    return d.snapshot().observations != 0;
+}
+\end{lstlisting}
+The complete canonical executable example is
+\nolinkurl{examples/page_cusum_consumer.cpp}.
+
+The compact listing above has now
+been separately compiled, linked and executed unchanged as a focused native
+Windows GCC C++17 client of the previously verified method object. It completed
+silently with exit status zero: one scenario and four explicit return-check
+groups, not a counted assertion suite or a measured numerical trace.
+
+With the same options, a reversal gives a useful second analytical sequence.
+Table~\ref{tab:page-cusum-reversal} shows the exact results, including the
+unconsumed final input. The prefix minima in
+\eqref{eq:page-cusum-prefix} give the same values independently.
+\begin{table}[htbp]
+ \centering
+ \caption{Analytical reversal example; the last input is not consumed.}
+ \label{tab:page-cusum-reversal}
+ \begin{tabular}{rrrrrl}
+  \toprule
+  Call & $x$ & $S_+$ & $S_-$ & Count & Alarm \\
+  \midrule
+  1 & $3/4$  & $1/2$ & $0$   & 1 & none \\
+  2 & $-1/4$ & $0$   & $0$   & 2 & none \\
+  3 & $-3/4$ & $0$   & $1/2$ & 3 & none \\
+  4 & $-3/4$ & $0$   & $1$   & 4 & downward \\
+  5 & $10$   & $0$   & $1$   & 4 & downward \\
+  \bottomrule
+ \end{tabular}
+\end{table}
+The first downward alarm has index $3$, not $4$. Call 5 is unconsumed and
+returns the same latched index.
+
+\subsection{A displayed threshold is not a crossing}
+Now choose zero baseline and allowances and unit thresholds. The three
+represented observations $1-2^{-53}$, $2^{-54}$, $2^{-54}$ are exact dyadic
+rationals. The second exact statistic is $1-2^{-54}$, halfway between the
+binary64 predecessor of 1 and 1; round-to-nearest, ties-to-even displays 1
+\cite{clIEEE7542019Reference}. The exact crossing occurs only on the next
+observation.
+\begin{table}[htbp]
+ \centering
+ \caption{Exact threshold-alias example (upward direction).}
+ \label{tab:page-cusum-rounded-alias}
+ \begin{tabular}{rrrll}
+  \toprule
+  Index & $x_j$ & Exact $S_+(j+1)$ & Display & Crossing \\
+  \midrule
+  0 & $1-2^{-53}$ & $1-2^{-53}$ & $1-2^{-53}$ & no \\
+  1 & $2^{-54}$   & $1-2^{-54}$ & $1$         & no \\
+  2 & $2^{-54}$   & $1$         & $1$         & yes \\
+  \bottomrule
+ \end{tabular}
+\end{table}
+The API's alarm and crossing flag must be used instead of comparing
+\clapi{upward.value} with the threshold. In particular, feeding the displayed
+value back as the state would lose the hidden negative tail.
+
+\section{Verified scope and limitations}
+The existing exact canonical owner, header, accumulator and focused fixture
+match the previously verified native Windows GCC C++17 source snapshot. The
+recorded isolated checks passed 16,360 focused assertions in 77 scenarios,
+2,790 arithmetic-environment controls, and the direct public consumer
+\cite{clPageCusumNativeEvidence20261230}. The consumer checks the positive
+crossing, latched chronology, reset and the exact threshold-alias case above.
+That historical result is separate from the new focused inline client described
+above. The exact client completed compile, link and execution with zero exit
+statuses and no output on either standard stream. It did not recompile the
+method owner, run the larger historical suite again, or emit numerical data.
+The corresponding verification record is
+\nolinkurl{verification/page-cusum-focused-inline-native.json}.
+Neither result is a whole-library or installed-package test, an MSVC or Arduino
+test, a timing result, or a physical-process validation. The separate reversal,
+rounded-alias and calibration calculations remain analytical examples.
+
+The parameter-setting constructor, \clapi{step} and \clapi{reset} require
+ordinary nontrapping IEC 559 binary64 arithmetic, nearest-even rounding,
+detected gradual underflow and strict compilation. A mode is not forced by the
+class. Probe flags are restored on successful flag handling, while ordinary
+diagnostic arithmetic may raise flags. Detected unsupported arithmetic,
+invalid parameters or observations, and counter exhaustion are rejected before
+state commit (the environment check precedes the sample validity and latch
+checks). A nonfinite observation is invalid even on a latched detector.
+The binary64 requirement must not be bypassed on a target with narrower
+\clapi{double}. The arithmetic-environment controls are detected conditions,
+not a claim of arbitrary floating-point environment support.
+
+Finally, no crossing alone guarantees that the process is unchanged, and an
+exact crossing is not proof of a physical fault. The class neither estimates
+noise variance nor calibrates the threshold or chooses an intervention. No
+probability, change-time recovery, physical safety, or deployment claim follows
+from exact represented arithmetic.

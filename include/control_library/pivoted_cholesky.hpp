@@ -80,19 +80,21 @@ struct PivotedCholeskyResult {
     double scaled_input_trace{std::numeric_limits<double>::quiet_NaN()}; ///< Single-round exact normalized diagonal sum.
     double scaled_signed_residual_trace{std::numeric_limits<double>::quiet_NaN()}; ///< Single-round exact signed trace sum.
     bool residual_trace_underflowed{}; ///< Nonzero exact trace rounding to zero.
-    /// Frobenius upper estimates of queried residual D and pivot-block R.
+    /// Computed Frobenius upper estimate of queried residual D in normalized units.
     double scaled_queried_residual_norm_upper{std::numeric_limits<double>::infinity()};
+    /// Computed Frobenius upper estimate of pivot-block residual R in normalized units.
     double scaled_pivot_residual_norm_upper{std::numeric_limits<double>::infinity()};
     /// Largest queried-entry error upper relative to sqrt(B_ii B_pp).
     double maximum_relative_queried_entry_error_upper{std::numeric_limits<double>::infinity()};
-    /// Estimated upper on inverse pivot-factor norm and corresponding
-    /// perturbation rho. Infinity means unavailable.
+    /// Estimated upper on inverse pivot-factor norm; infinity means unavailable.
     double inverse_pivot_norm_upper{std::numeric_limits<double>::infinity()};
+    /// Corresponding computed pivot perturbation upper estimate rho; infinity means unavailable.
     double pivot_perturbation_upper{std::numeric_limits<double>::infinity()};
-    /// Conditional numerical spectral error upper estimates, absolute in
-    /// normalized units and relative to trace(A). Not formal interval bounds;
-    /// apply only under the caller's full PSD assumption.
+    /// Conditional numerical spectral error upper estimate in absolute normalized units.
+    /// Not a formal interval bound; applies only under the caller's full PSD assumption.
     double scaled_spectral_error_upper_estimate{std::numeric_limits<double>::infinity()};
+    /// Conditional numerical spectral error upper estimate relative to trace(A).
+    /// Not a formal interval bound; applies only under the caller's full PSD assumption.
     double relative_spectral_error_upper_estimate{std::numeric_limits<double>::infinity()};
     bool verified_prefix{}; ///< Supplied diagonal/accepted queried columns locally checked.
     bool conditional_error_estimate_available{}; ///< No PSD certification of unseen data.
@@ -100,8 +102,8 @@ struct PivotedCholeskyResult {
     std::size_t rank_factor_reduction_terms{}; ///< Charged started rank-factor product visits.
     std::size_t exact_signed_reductions{}; ///< Started exact represented signed sums; multiple finalizations do not add visits.
     std::size_t tracked_workspace_entries{}; ///< Checked planned peak named slots for used branch.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    PivotedCholeskyStop stop{PivotedCholeskyStop::range_failure};
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical completion status of the matrix-free calculation.
+    PivotedCholeskyStop stop{PivotedCholeskyStop::range_failure}; ///< Specific reason for stopping with the last locally verified prefix.
     std::string message; ///< Termination diagnostic.
     /// @return True only when the conditional numerical target was met.
     bool complete() const noexcept { return status==NumericalStatus::success; }

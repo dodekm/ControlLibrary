@@ -1,5 +1,7 @@
 # Covariance-sequence Yule-Walker AR identification
 
+For the textbook chapter *Covariance-based autoregressive prediction*, see `handbook/chapters/yule-walker/standalone.tex` in the source checkout or source distribution. The exact historical standalone chapter and six-case focused tutorial passed their separate checks; the 15 companion CSV rows are analytical, not observed numerical output.
+
 `fit_yule_walker` in `control_library/yule_walker.hpp` fits a scalar autoregressive predictor from supplied real autocovariance lags `r[0]..r[p]`. It complements `fit_arx` (sample-by-sample one-step regression) and `residual_autocorrelation` (lag diagnostics). The caller supplies consecutive lags from a zero-mean stationary process, with positive finite variance `r[0]`; the method does not estimate those lags or select a model order.
 
 ## Model and recursion

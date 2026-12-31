@@ -253,6 +253,10 @@ add_executable(consumer_paired_extremum_seeking "${CMAKE_CURRENT_LIST_DIR}/paire
 target_link_libraries(consumer_paired_extremum_seeking PRIVATE ControlLibrary::ControlLibrary)
 add_test(NAME consumer_paired_extremum_seeking COMMAND consumer_paired_extremum_seeking)
 
+add_executable(consumer_gaussian_chance_constraint "${CMAKE_CURRENT_LIST_DIR}/gaussian_chance_constraint.cpp")
+target_link_libraries(consumer_gaussian_chance_constraint PRIVATE ControlLibrary::ControlLibrary)
+add_test(NAME consumer_gaussian_chance_constraint COMMAND consumer_gaussian_chance_constraint)
+
 add_executable(consumer_polynomial_endpoint_filter "${CMAKE_CURRENT_LIST_DIR}/polynomial_endpoint_filter.cpp")
 target_link_libraries(consumer_polynomial_endpoint_filter PRIVATE ControlLibrary::ControlLibrary)
 add_test(NAME consumer_polynomial_endpoint_filter COMMAND consumer_polynomial_endpoint_filter)
@@ -260,3 +264,11 @@ add_test(NAME consumer_polynomial_endpoint_filter COMMAND consumer_polynomial_en
 add_executable(consumer_hampel_filter "${CMAKE_CURRENT_LIST_DIR}/hampel_filter.cpp")
 target_link_libraries(consumer_hampel_filter PRIVATE ControlLibrary::ControlLibrary)
 add_test(NAME consumer_hampel_filter COMMAND consumer_hampel_filter)
+
+add_executable(consumer_overlapping_allan_variance "${CMAKE_CURRENT_LIST_DIR}/overlapping_allan_variance.cpp")
+target_link_libraries(consumer_overlapping_allan_variance PRIVATE ControlLibrary::ControlLibrary)
+add_test(NAME consumer_overlapping_allan_variance COMMAND consumer_overlapping_allan_variance)
+
+add_executable(consumer_scalar_interval_state_estimator "${CMAKE_CURRENT_LIST_DIR}/scalar_interval_state_estimator.cpp")
+target_link_libraries(consumer_scalar_interval_state_estimator PRIVATE ControlLibrary::ControlLibrary)
+add_test(NAME consumer_scalar_interval_state_estimator COMMAND consumer_scalar_interval_state_estimator)

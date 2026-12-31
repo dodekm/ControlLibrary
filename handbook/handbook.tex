@@ -1,0 +1,19 @@
+\documentclass[11pt,a4paper]{report}
+\input{shared/preamble.tex}
+\input{shared/macros.tex}
+\hypersetup{pdftitle={ControlLibrary Handbook},pdfauthor={ControlLibrary project}}
+\title{ControlLibrary Handbook\\\large Numerical methods and control}
+\author{ControlLibrary project}
+\date{Modular source edition}
+\begin{document}
+\hypersetup{pageanchor=false}
+\maketitle
+\hypersetup{pageanchor=true}
+\tableofcontents
+\input{chapters/scalar-root/body.tex}
+\input{chapters/yule-walker/body.tex}
+\input{chapters/page-cusum/body.tex}
+\input{chapters/arduino-embedded-profile/body.tex}
+\bibliographystyle{plain}
+\bibliography{chapters/scalar-root/references,chapters/yule-walker/references,chapters/page-cusum/references,chapters/arduino-embedded-profile/refs,shared/embedded-method-primary-refs}
+\end{document}

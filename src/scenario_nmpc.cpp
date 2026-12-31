@@ -1,5 +1,6 @@
 #include <control_library/scenario_nmpc.hpp>
 #include "differentiable_models_internal.hpp"
+#include "shooting_time_grid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -88,7 +89,7 @@ Tree prepare(const ScenarioNmpcProblem& p) {
     std::vector<double> times(static_cast<std::size_t>(h + 1));
     bool valid_grid = true;
     for (Eigen::Index k = 0; k <= h; ++k) {
-        times[k] = p.initial_time + k*p.system.sample_time;
+        times[k] = detail::separately_rounded_affine_time_node(p.initial_time, p.system.sample_time, k);
         if (!std::isfinite(times[k]) || (k != 0 && !(times[k] > times[k - 1]))) {
             valid_grid = false;
             break;

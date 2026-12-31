@@ -52,8 +52,8 @@ struct SnapshotPODOptions {
 /// @brief Scaled orthonormal basis, spectrum, affine map and verification diagnostics.
 /// @ingroup cl_identification
 struct SnapshotPODResult {
-    /// Original snapshot count and physical variable dimension.
-    Eigen::Index sample_count{},dimension{};
+    Eigen::Index sample_count{}; ///< Original snapshot count (rows).
+    Eigen::Index dimension{}; ///< Physical variable dimension (columns).
     /// Rows in the equivalent thin snapshot matrix (N-1 if mean centered).
     Eigen::Index working_rows{};
     /// Centering convention used.
@@ -78,8 +78,8 @@ struct SnapshotPODResult {
     /// Orthonormal retained right-singular basis in normalized coordinates,
     /// one column per retained mode. Empty on incomplete result.
     Matrix basis;
-    /// Computed numerical rank and retained dimension.
-    Eigen::Index numerical_rank{},retained_order{};
+    Eigen::Index numerical_rank{}; ///< Computed numerical rank of the scaled normalized thin snapshot matrix.
+    Eigen::Index retained_order{}; ///< Retained basis dimension.
     /// Actual relative singular-value cutoff after explicit roundoff floor.
     double effective_relative_rank_tolerance{};
     /// Whether the requested cutoff divided an unresolved singular cluster.
@@ -98,11 +98,11 @@ struct SnapshotPODResult {
     double maximum_mode_error{std::numeric_limits<double>::infinity()};
     /// True only when the guarded Gram route supplied the accepted basis.
     bool used_gram{};
-    /// Number of attempted Gram eigendecompositions and direct SVDs.
-    std::size_t gram_factorizations{},direct_svd_factorizations{};
-    /// Conservative estimated relative eigenvalue error and selected
-    /// subspace perturbation (infinity if an attempted screen did not resolve).
+    std::size_t gram_factorizations{}; ///< Number of attempted Gram eigendecompositions.
+    std::size_t direct_svd_factorizations{}; ///< Number of attempted direct SVDs.
+    /// Conservative estimated relative Gram eigenvalue error (infinity if an attempted screen did not resolve).
     double gram_relative_error_estimate{std::numeric_limits<double>::infinity()};
+    /// Conservative estimated selected Gram-subspace perturbation (infinity if an attempted screen did not resolve).
     double gram_subspace_error_estimate{std::numeric_limits<double>::infinity()};
     /// Smaller Gram-side dimension if a Gram decomposition was attempted.
     Eigen::Index gram_dimension{};
@@ -113,9 +113,8 @@ struct SnapshotPODResult {
     std::size_t lost_scaled_entries{};
     /// Conservatively preflighted tracked dense entry count.
     std::size_t tracked_workspace_entries{};
-    /// Completion state and diagnostic message.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical completion state.
+    std::string message; ///< Diagnostic explanation of status.
 
     /// @return True only when the selected basis passed the numerical verification.
     bool complete() const noexcept {return status==NumericalStatus::success;}

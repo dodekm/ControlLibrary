@@ -63,8 +63,8 @@ struct ParameterEstimabilityResult {
     Eigen::Index rank{};
     /// Effective relative rank cutoff (requested value or dense roundoff floor, whichever is larger).
     double effective_relative_rank_tolerance{};
-    /// Orthonormal retained and discarded right-singular directions in scaled parameter coordinates.
-    Matrix retained_directions,weak_directions;
+    Matrix retained_directions; ///< Orthonormal retained right-singular directions in scaled parameter coordinates.
+    Matrix weak_directions; ///< Orthonormal discarded right-singular directions in scaled parameter coordinates.
     /// Diagnostics for physical coordinate functionals theta_j, in original parameter order.
     EstimableFunctionals parameters;
     /// Diagnostics for caller-supplied physical linear contrasts.
@@ -88,19 +88,19 @@ struct ParameterEstimabilityResult {
     /// Ratio of largest to smallest computed selected singular value (infinity for empty or computed zero).
     /// Conditional numerical rank and the global threshold are reported separately.
     double conditional_condition_number{std::numeric_limits<double>::infinity()};
-    /// Maximum magnitude of an unselected dependency coefficient before/after max-volume refinement.
-    double initial_maximum_dependency_coefficient{},maximum_dependency_coefficient{};
-    /// Initial/final log absolute determinant of the selected rank-square retained-right-basis block.
-    double initial_retained_log_volume{},retained_log_volume{};
-    /// Number of correlated-noise columns processed by guarded ordinary or exact signed-product whitening.
-    /// Exact small covariance conditional whitening counts toward exact_whitening_columns.
-    /// Both are zero for independent/identity noise; exact confirmation of a rank boundary can add work.
-    Eigen::Index guarded_whitening_columns{},exact_whitening_columns{};
+    double initial_maximum_dependency_coefficient{}; ///< Maximum unselected dependency coefficient magnitude before max-volume refinement.
+    double maximum_dependency_coefficient{}; ///< Maximum unselected dependency coefficient magnitude after max-volume refinement.
+    double initial_retained_log_volume{}; ///< Initial log absolute determinant of the selected rank-square retained-right-basis block.
+    double retained_log_volume{}; ///< Final log absolute determinant of that selected retained-right-basis block.
+    /// Number of correlated-noise columns processed by guarded ordinary whitening; zero for independent/identity noise.
+    Eigen::Index guarded_whitening_columns{};
+    /// Number of correlated-noise columns processed by exact signed-product whitening, including exact small covariance conditional whitening.
+    /// Zero for independent/identity noise; exact confirmation of a rank boundary can add work.
+    Eigen::Index exact_whitening_columns{};
     /// True if a guarded design near the rank cutoff was refactored with exact signed-product whitening.
     bool exact_rank_confirmation{};
-    /// Accepted max-volume swaps, and whether the requested coefficient bound was reached within numerical allowance.
-    int subset_swaps{};
-    bool dependency_bound_met{};
+    int subset_swaps{}; ///< Accepted max-volume single-column swaps.
+    bool dependency_bound_met{}; ///< Requested dependency coefficient bound reached within numerical allowance.
     /// Outcome of the calculation, not a global identifiability verdict.
     NumericalStatus status{NumericalStatus::numerical_failure};
     /// Diagnostic for an incomplete calculation or unresolved conditional subset.

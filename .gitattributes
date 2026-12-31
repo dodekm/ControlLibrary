@@ -1,0 +1,7 @@
+# Exact byte-locked Arduino recipe inputs; do not normalize their line endings.
+arduino/eigen-avr-experimental/** -text
+arduino/control-library-avr-experimental/** -text
+arduino/eigen/** -text
+arduino/control-library/** -text
+# Preserve byte-identified verified handbook sources, data and vector assets.
+handbook/** -text

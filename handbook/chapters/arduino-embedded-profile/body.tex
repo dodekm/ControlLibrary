@@ -1,0 +1,74 @@
+\chapter{Embedded Arduino profiles}\label{ch:arduino-embedded-profile}
+
+\section{Verified scope and installation}
+The self-contained \clapi{ControlLibrary} source package, version 0.2.0, was compiled and linked using the stock Arduino CLI for all 17 shipped examples on each of three board profiles. The resulting 51 successful builds selected the intended library and recorded program-size, static-RAM, and ELF identities. This evidence establishes compile/link coverage of these examples, not execution of their numerical checks, elapsed-time measurements, stack watermarks, firmware upload, or support for the entire desktop library.\cite{clArduinoCompileEvidence20261230}
+
+Install the exact ZIP through the IDE's \emph{Sketch / Include Library / Add .ZIP Library} command. Keep only the selected ControlLibrary provider in the usual sketchbook; retain previous ZIPs separately for rollback. Neither automatic removal nor overwriting of another library is necessary. Use the normal board/core configuration and one primary include:
+\begin{lstlisting}[language=C++]
+#include <ControlLibrary.h>
+\end{lstlisting}
+Start with \clapi{PortableControlSmoke} in the library's examples. It performs an in-memory calculation without physical output. The package includes portable scalar controllers, filters and estimation utilities, plus genuine Eigen-based fixed-size state-space, observer, finite-horizon Gramian, Krylov/rank and LQR-step operations. Check every returned status; the fixed and scalar interfaces have their own native arithmetic contracts and are not aliases for arbitrary dynamic desktop algorithms.
+
+The 0.2.0 archive contains 530 original Eigen 3.4.1 release-line source files with no raw-file edits, and 36 selected AVRSTL files. On AVR a separate compatibility adapter establishes the tested provider configuration before Eigen is included; its narrowly scoped preprocessing and overloads do not imply unmodified preprocessing semantics or general support for all Eigen modules. Modern targets select the genuine native standard-library profile. Do not mix providers or use private internal headers and custom compiler flags to bypass the chosen profile. The AVR Eigen no-malloc configuration is a provider guard, not a proof of whole-firmware allocation behavior.
+
+\section{Native scalar and resource profiles}
+The three boards used for the compile matrix were:
+\begin{itemize}
+\item \nolinkurl{arduino:avr:uno}: Arduino AVR core 1.8.8. Stock GNU C++11 without exceptions, native binary32 \clapi{float} and \clapi{double}, and 16-bit native integer/Index profile. Changing the scalar spelling to \clapi{double} does not gain precision.
+\item \nolinkurl{STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE}: STM32 Arduino core 3.1.0, xpack ARM GCC 14.2.1-1.1. Stock GNU C++17 without exceptions or RTTI; native standard library and binary64 \clapi{double}.
+\item \nolinkurl{esp32:esp32:esp32}: ESP32 Arduino core 3.3.12, esp-x32 2601. Prior eligible native profile uses GNU C++20 with exceptions and binary64 \clapi{double}. The floating-point environment and SDK library behavior remain separate verification concerns.
+\end{itemize}
+
+The prior canonical Uno compile log reports a maximum of 32,256 bytes for program storage and 2,048 bytes for data. The local installed same-version stock board definitions report 524,288 program bytes and 131,072 data bytes for the Nucleo F446RE, and 1,310,720 app-partition bytes and 327,680 data bytes for the default ESP32 board recipe.\cite{clArduinoStockRecipeEvidence20261230} These are configured recipe capacities, not measured free runtime memory, and they may differ for other board/partition selections. Actual measured modern compile-size rows are shown below; no unsupported board/core is inferred from the package's architecture metadata.
+
+\section{Measured example footprints}
+Table~\ref{tab:clarduino-size-020} contains selected exact recorded results and the range across all 17 examples on each profile. Units are bytes. Every cell is a complete example sketch with the normal board core and selected library code, not an isolated algorithm's incremental size. Static RAM is not dynamic allocation, local stack, available task memory, or a stack high-water measurement. In particular, a small reported static count on Uno does not guarantee that a matrix operation fits the remaining 2 KiB SRAM.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Program size and static RAM from the verified 0.2.0 example compile/link receipts.}\label{tab:clarduino-size-020}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Uno AVR} & \multicolumn{2}{c}{Nucleo F446RE} & \multicolumn{2}{c}{ESP32} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Example & Flash & Static & Flash & Static & Flash & Static \\
+\midrule
+Portable control & 3,058 & 23 & 8,832 & 864 & 256,076 & 22,124 \\
+Bounded Core & 4,008 & 48 & 8,248 & 888 & 261,776 & 22,140 \\
+Fixed Core/LU & 4,334 & 40 & 8,700 & 880 & 261,412 & 22,132 \\
+Fixed observer & 4,782 & 133 & 9,352 & 1,012 & 257,404 & 22,228 \\
+Fixed Gramians & 5,766 & 15 & 9,516 & 852 & 260,204 & 22,108 \\
+Fixed Krylov rank & 7,002 & 16 & 12,440 & 856 & 264,784 & 22,100 \\
+Fixed LQR step & 20,520 & 30 & 15,368 & 876 & 277,704 & 22,108 \\
+Scalar estimation & 7,556 & 114 & 10,644 & 964 & 257,860 & 22,220 \\
+\midrule
+Minimum (17) & 1,094 & 15 & 7,764 & 852 & 255,096 & 22,100 \\
+Maximum (17) & 20,520 & 285 & 17,700 & 1,320 & 280,088 & 22,308 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The row labels correspond to
+\begin{flushleft}
+\clapi{PortableControlSmoke}, \clapi{BoundedCoreSmoke},\\
+\clapi{FixedCoreLUSmoke}, \clapi{FixedStateSpaceObserver},\\
+\clapi{FixedFiniteHorizonGramians}, \clapi{FixedKrylovRank},\\
+\clapi{FixedLqrStep}, and \clapi{ScalarSignalEstimation}.
+\end{flushleft}
+The minimum or maximum of each resource column is taken independently across its 17 recorded rows. Do not subtract these values across boards to infer a method-only memory cost.
+
+Begin with small fixed shapes and modest sample rates, verify the numerical status and ordinary default native arithmetic, and measure latency, stack high-water and dynamic allocation on the intended target. A safe matrix dimension, allocation-free whole firmware, or guaranteed control frequency is not established by this table. The original dynamic desktop square-root recursive least-squares owner is not part of this verified package. A separate native fixed-size information-factor RLS with explicit status and native residual guards is a development proposal, not an available 0.2.0 feature.
+
+\clpending{No physical board execution, arbitrary dynamic Eigen or complete desktop-library coverage is established by this compile matrix. The private 0.3.0 source-discovery work and proposed fixed RLS are separate from the verified 0.2.0 package. No broad directed-rounding, sticky-flag, exact full-range numerical or untested AVR Half/BFloat16 guarantee is made.}
+
+\section{Evidence identity}
+The exact tested source archive SHA-256 is
+\begin{flushleft}
+\nolinkurl{46ba6b445dfb632b4962e93b90cf023e4c0470f76dd07d4e69bc1f3db38901ca}.
+\end{flushleft}
+The retained 13-member verification archive SHA-256 is
+\begin{flushleft}
+\nolinkurl{52cb0b61411361c697e6bddbadaa05365cd9f11c2fdc047a90aa6d7cf811a99e}.
+\end{flushleft}
+The per-board receipts identify each ELF and reported size; this module's verification record binds their exact hashes and separates observed compile sizes from local recipe limits. No build, installation, or rendered PDF is implied by this source chapter.

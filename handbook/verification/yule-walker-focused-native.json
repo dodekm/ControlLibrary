@@ -1,0 +1,23 @@
+{
+  "actual_cases": 6,
+  "actual_execution_receipt_sha256": "301e64253d727e7aa40127a20195855af4fad0fb115aee63c595e4b831206459",
+  "actual_observed_numerical_csv_rows": 0,
+  "actual_returncodes": [
+    0,
+    0,
+    0
+  ],
+  "actual_stderr_bytes": 0,
+  "actual_stdout_marker": "YULE_WALKER_HANDBOOK_EXAMPLE_PASS cases=6",
+  "analytical_csv_rows": 15,
+  "exact_analytic_reference_csv_sha256": "4ff602f8f7c458072d2f663d0dcfdbeb8a2bda05880552c74d0d88f683e0922e",
+  "historical_FENV_controls": 2217,
+  "historical_direct_consumer_pass": true,
+  "historical_method_focus_controls": 2118,
+  "historical_owner_reused_not_recompiled": true,
+  "historical_strict_owner_sha256": "f29a80f8e5ac2a11f4dc0166e8ab243eaa35e1ade1c56bcaa36771e6b6668cf9",
+  "independent_actual_readback_sha256": "d2771136e51bdf8786c58613930f777d874fdcd8871eecafddc1964cfe670fd3",
+  "separate_scope": "New focused strict desktop tutorial direct-client link/run only. Not full CMake/CPack/CTest, installed package, all-platform, timing, real-data, physical or chapter PDF proof.",
+  "source_example_sha256": "34b166299aa60b4b89f35f1acbbdec19b177628a5305897682da0e70655f9f37",
+  "status": "SCOPED_YULE_WALKER_ACTUAL_FOCUSED_TUTORIAL_INDEPENDENT_READBACK_GREEN"
+}

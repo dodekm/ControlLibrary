@@ -4,6 +4,7 @@
 #include "nonlinear_program_internal.hpp"
 #include "quadratic_cost_accumulator.hpp"
 #include "covariance_boundary.hpp"
+#include "shooting_time_grid.hpp"
 
 #include <Eigen/Cholesky>
 #include <algorithm>
@@ -233,7 +234,7 @@ solve_moving_horizon_estimation(const MovingHorizonEstimationProblem& problem,
     std::vector<double> times(nodes);
     bool valid_grid = true;
     for (Eigen::Index k = 0; k < nodes; ++k) {
-        times[k] = problem.initial_time + k * model.sample_time;
+        times[k] = detail::separately_rounded_affine_time_node(problem.initial_time, model.sample_time, k);
         if (!std::isfinite(times[k]) || (k != 0 && !(times[k] > times[k - 1]))) {
             valid_grid = false;
             break;

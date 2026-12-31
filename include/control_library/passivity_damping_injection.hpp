@@ -31,15 +31,16 @@ struct PassivityDampingOptions {
 struct PassivityDampingResult {
     Vector command; ///< Finite represented candidate u. Empty on numerical failure.
     bool has_candidate{false}; ///< Distinguishes a valid zero-port command from failure.
-    bool unsupported_floating_environment{false};
+    bool unsupported_floating_environment{false}; ///< Detected arithmetic environment does not meet the numerical contract.
     bool exact_shaping_match{false}; ///< Every original matching defect is exactly zero.
     bool shaping_matched{false}; ///< Every original defect satisfies its exact term bound.
     bool nonincreasing_energy{false}; ///< Exact sign of the represented instantaneous rate <=0.
     bool strictly_decreasing_energy{false}; ///< Exact sign of the represented instantaneous rate <0.
     PassivityScaledValue maximum_matching_defect; ///< Rounded maximum absolute component diagnostic.
     PassivityScaledValue energy_rate; ///< Signed rounded magnitude diagnostic; sign is exact.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical matching and instantaneous energy-sign acceptance status.
+    std::string message; ///< Diagnostic explanation of status.
+    /// @return True when a represented candidate exists and both pointwise numerical checks succeeded.
     bool complete() const noexcept {return has_candidate&&status==NumericalStatus::success;}
 };
 
@@ -52,6 +53,7 @@ struct PassivityDampingResult {
 /// @param shaping_input Supplied u_shape, one per port; this routine DOES NOT solve a matching PDE.
 /// @param port_damping Finite nonnegative diagonal of D, one per port.
 /// @param options Original componentwise matching allowances.
+/// @return Pointwise represented candidate and matching/energy-rate diagnostics; check complete() for acceptance.
 /// @details Model xdot=(J-diag(R))*g+G*u. Form u=RN(u_shape-diag(D)*G^T*gd)
 /// in one exact signed-product sum per port, without rounding intermediate port
 /// output or damping. Independently test (J-diag(R))*(g-gd)+G*u_shape=0 using
@@ -75,7 +77,13 @@ PassivityDampingResult evaluate_passivity_damping_injection(
     const Vector& port_damping,const PassivityDampingOptions& options={});
 
 /// @brief Classical collocated damping injection with no energy shaping.
-/// Equivalent to desired_gradient=plant_gradient and zero shaping input.
+/// Equivalent to desired_gradient=plant_gradient and zero shaping input, with default matching allowances.
+/// @param interconnection Exactly skew-symmetric, finite, nonempty square J.
+/// @param state_damping Finite nonnegative diagonal of R, one per state.
+/// @param input_map Finite G with one row per state; zero ports are permitted.
+/// @param energy_gradient Supplied instantaneous storage gradient, one per state.
+/// @param port_damping Finite nonnegative diagonal damping, one per port.
+/// @return Pointwise represented candidate and matching/energy-rate diagnostics; check complete() for acceptance.
 PassivityDampingResult evaluate_passivity_damping_injection(
     const Matrix& interconnection,const Vector& state_damping,const Matrix& input_map,
     const Vector& energy_gradient,const Vector& port_damping);

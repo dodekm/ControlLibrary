@@ -299,7 +299,11 @@ SampledOutputResult evaluate_sampled_outputs(const TimedDiscreteSystem& model,
         // If that expression does not match, also check the correctly
         // rounded affine grid: its elapsed-time product can overflow before
         // a finite signed addition, or lose a small time by cancellation.
-        const double expected = initial_time + k * model.sample_time;
+        // Materialize the legacy elapsed product before adding the start.
+        // Otherwise compiler contraction can make both checks use the
+        // fused clock and reject a valid separately rounded schedule.
+        volatile double elapsed = static_cast<double>(k) * model.sample_time;
+        const double expected = initial_time + elapsed;
         if (!on_grid(expected))
             require(on_grid(std::fma(static_cast<double>(k), model.sample_time, initial_time)),
                     "Discrete experiment timestamps do not follow the model sample period");

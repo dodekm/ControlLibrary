@@ -1,0 +1,424 @@
+{
+  "changed_members": {
+    "README.md": {
+      "after": "44902dbaab4e775947fd45317c9f47564a6683dae3147f7a87ee4a45769e424b",
+      "before": "72eab9f60258cc11113101377e462f179a1ce0990151dcad64b462778d8fb3a7",
+      "why": "explicit pending multi-target route and caveats"
+    },
+    "examples/BoundedCoreSmoke/BoundedCoreSmoke.ino": {
+      "after": "9b0aae4574742e6662a92a6084a2b9d5a26b3b945c7b1794650e9b50bbac68b1",
+      "before": "a3e9c65ab3dfebd1cf5f06ce2383aa42d527bbe0181466f7fde48ff57ded568a",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/FixedCoreLUSmoke/FixedCoreLUSmoke.ino": {
+      "after": "b30bfc8f65e2ea433b5f4b6a9053f2ef68dcdd47992139adfd316c0bedf7fd85",
+      "before": "149ac2549b94b7dae5fe5110bf258eb5e1788df4f1e8d443193316f433b384ed",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/FixedFiniteHorizonGramians/FixedFiniteHorizonGramians.ino": {
+      "after": "c210b75ca4666af9afdb018f29df9c163dbeb29245854227b6f888b607dee13a",
+      "before": "15542b8d586ead544e94939492b55af07618e89a4b7cd7e4f2b80471f9c40135",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/FixedKrylovRank/FixedKrylovRank.ino": {
+      "after": "5a6490b3dfe9e13460b70195442ba299cb35695d63428a333e86cd8068d689ed",
+      "before": "55620f393ec9d697a637769ab2ad8487baba5143d48846aac2bc866df942feb8",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/FixedLqrStep/FixedLqrStep.ino": {
+      "after": "42fc49d10b85ca0641e1c007f6fc61dfe0f222b8ba923b03c0cd174348eaf3dd",
+      "before": "6d013d892936e88e5e0965cab739d3d27b5213c9b44371280e4b0c5b2f38f653",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/FixedStateSpaceObserver/FixedStateSpaceObserver.ino": {
+      "after": "b87cb5c784a0ead06072729492d9f7bfcdc05c05ba7923486638b199a151e907",
+      "before": "e4c6a1e42b94721c737b0277296a317dda52ede1afb7ec7624d90c855598389c",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/HeaterPid/HeaterPid.ino": {
+      "after": "1d32e758ea0b13e8ffcaf0eeb3d5c25928bf79c5ce0400021617fccce370381e",
+      "before": "9001142b9e005a03d5067d27d2098ae0f6df5dc4099fb1928fbdb6b198df2ff3",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/HysteresisTemperature/HysteresisTemperature.ino": {
+      "after": "2340f4187c25fcce6d7126bf8eac1149ab61447fcfe16191c00edd6ed8fa46af",
+      "before": "ed53abe1a5f9d072d706e2452ac0a99fa841bfcb9d266eb4f3de26818f013e5f",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/IndependentFixedGramiansSmoke/IndependentFixedGramiansSmoke.ino": {
+      "after": "9b7291373984d44a93e377fc3d2926403555fc704bbbc580712333ad02a801d1",
+      "before": "681f15ec0518606710c6582fa25a000fb9be027e36f2b6574cd680c54afd6be8",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/IndependentFixedKrylovSmoke/IndependentFixedKrylovSmoke.ino": {
+      "after": "09192dae4a3ecaba9847276b7a692db718dfb356679340d66e81ce506a06936f",
+      "before": "82026e6646ecd0407585b267568c519c57b519b23b1362cc43ec43e44c01f58d",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/IndependentFixedStateSpaceSmoke/IndependentFixedStateSpaceSmoke.ino": {
+      "after": "c43f7ed8edb916df70825f959a8e1ff1665856089487607fb639dc10f52e72b5",
+      "before": "095fa848e2152872b3f6cee979f53243fb7c2c3d234d095e649cae7cf4d2abc0",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/PortableControlSmoke/PortableControlSmoke.ino": {
+      "after": "51a193b6bdd8ec4d1fe2c731f4724abc47e08d32e76ff19d1e2cd702c20793c9",
+      "before": "e46bb5ff95d202c8bc100795964e978107bea60a367a7ff5eab1ea50346c3bd4",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/PortableV2DoubleSmoke/PortableV2DoubleSmoke.ino": {
+      "after": "29ce61ea552214f5276065ce5accea1eb4024580c0971fbf02ccd241fb55ab28",
+      "before": "6fce9d89fe5b8068a84554ed3c52c641c8003babac2c7851619813d004db3996",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/PortableV2FloatSmoke/PortableV2FloatSmoke.ino": {
+      "after": "508b15eed178f4dba283fb953d88d0f4a2b3ee494943426407a0be181d5e279a",
+      "before": "177db3aa9f9c4e6de910aa4a4fae660bc8e92a95e8baf5481b25f16e5624f96a",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/ScalarKalmanTinyCovarianceSmoke/ScalarKalmanTinyCovarianceSmoke.ino": {
+      "after": "3a006810787570da7ab95c73bcaac1d64dc81caafcd4ef4a4b306030f172bdfa",
+      "before": "bd23d47a20c1b1b3ff1e3f49e51b109fdd2b436aa4cea566fe572d1fb0d83e64",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/ScalarSignalEstimation/ScalarSignalEstimation.ino": {
+      "after": "f56518b34fd43416c8b492f003b303924903254164579ac43393e8ed349c7e0f",
+      "before": "7104e660bb96519478fdcaff1dd7b9df93ffbc22a606a4456d4c81ae6bbd15b4",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/TwoTUProfile/TwoTUProfile.ino": {
+      "after": "0845f54049e906785c6d83b2bb30f958160cc3636c067f6fb428816b0e145d39",
+      "before": "6716eddecd8c42b99fe88d22b04142e5e0c4d34730f7f0de1a766e6ef1662961",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/TwoTUProfile/demo.cpp": {
+      "after": "6d8262d28811643625024e7e7df3051b0564687058f217c0d4e08635d0809b17",
+      "before": "b52d047af1bf81c28477563fd189660bcf981167a5d15deb732fc4f6a5b7789f",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "examples/TwoTUProfile/demo.hpp": {
+      "after": "fdd157f0bb2a81ae639433ca29a4760fa2f7778c06329ded12422b853722744b",
+      "before": "83d0f7f5e39929697c3b24481c9164ad3260cfd5a67fd388f0ba2601de45d791",
+      "why": "only neutral active ABI witness spelling; method logic unchanged"
+    },
+    "library.properties": {
+      "after": "9701ad9af3e2a158c5fc9a5664dac37fe244ac135046a8548982adba1cf2595c",
+      "before": "6afa932973bc56e71fb37c79e82fb860c2e4099a6ea82560829e9e178a95474d",
+      "why": "one self-contained library, no depends or unsupported board hard ban; board-specific proof required"
+    },
+    "provenance/member-manifest.json": {
+      "after": "1bc60c311bac3b8110afd2fa509797201ff09bc5193befa813785fcb4e9f313d",
+      "before": "3e57625931891e6c7e1ad2bd05ee149f1110a188c24617f16f7c15cf0b5d3e14",
+      "why": "regenerate exact planned inventory"
+    },
+    "src/ControlLibrary.h": {
+      "after": "e066027c4557162f158e0ebf1de0cbaf2d57fc2756a839c9aa50f697ae575ad7",
+      "before": "46dc3767859644e3d879d258b3218d2460b0a7cec7e62a4c0e44d6c0d769257d",
+      "why": "one primary include uses actual compiler dispatch"
+    },
+    "src/ControlLibraryEigen.h": {
+      "after": "5339e3dcd048641da8c60fada86d2453ed3f6e6d4d685a909b5ddf512d21897e",
+      "before": "7d95fc64107b450aca41a0d3c1b3b484f26e4c2d560f62b16ecbe510afdaf491",
+      "why": "neutral actual-compiler profile dispatch; active templated tag"
+    },
+    "src/algorithm": {
+      "after": "b75c08e2e292876ce529c3587f330688e3f442317616a678021dec375e09032e",
+      "before": "ad40efada368ef6508eb51888af9766df7d63caa27f96e6db184dc7abc33b1e3",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/basic_definitions": {
+      "after": "26b48b37020b5ca806a7d4ed9386000f2722b4952053da2cc529cfc043a1ae0f",
+      "before": "8b599ad933a698b0435f994ad78519cb0f60f3bcb040df987e8f9c29a7326104",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cassert": {
+      "after": "249ec5f7f5a9369e241b3f5d3c4a2c84989043da0407f9bb0001268355f768ad",
+      "before": "d966cc272f201a80b852a5aefc9dd316d1c058a1f3f80fc58d13d6090360cff3",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cctype": {
+      "after": "509d095258b355f9302b779c597be6dabaded5d0771ff9714946159bc543acb5",
+      "before": "ef3d636f9fbc351bb15a2bbfeeea9f224e14d8b68a5f45676262dfb5b330499c",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cerrno": {
+      "after": "0b2b0a93616f1747bd756636732c5cbc4669814c9622a3319b89551ca45038a3",
+      "before": "b57a52eb0a157773ddd1690458fd9aaaa2847d9398e9cb2e6b5e467f12dc7501",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/char_traits": {
+      "after": "c61b56904703e54d63a36176095ce01caf1ca462fa8309dd7c491dfa1089a957",
+      "before": "d5608b165d0b2978e722eaefa92414ad81dad8e055cd54e8b509368cf9695f08",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/climits": {
+      "after": "8617ea97f05a496b0edc1b1879f1aee3991de28463efcdc32ed62af2cbd9082b",
+      "before": "051b0ce058e4a7d96709fcad48389688446f68c358729b7a5de6cd6315172cd6",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cmath": {
+      "after": "6eee3e68768e0439d2a035acf7fbb5eb23db89a34491f6563399f2315d037aa6",
+      "before": "4e3368872924253b7fa3b9b443ab927ac9dcc02c5e8fa3fe50b7131e61cb20fb",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/complex": {
+      "after": "a87c51ca9d6f5c01f117136410ffaceca48cf9892ccf09aacfe4b9872280417a",
+      "before": "b7ea6e18dff3ddc6599d98ba3da47e95e157b804aadacaccfcfc12dfb8deed81",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/control_library/arduino/pristine_external/profile_anchor.cpp": {
+      "after": "def4fd6a06d487f7157551b5fe0d5e68387190f1dac3eeeb0ac8329652c814fe",
+      "before": "9914cccd3e3c183b86e706a2671c8e54c6a61306b6b464ad10d6fbb19229b45f",
+      "why": "one compiler TU; exact AVR original body, new native active tag owner"
+    },
+    "src/cstddef": {
+      "after": "2333eefc058fdf4b87b286dd12f9a26790ec46a1d2df2516572a21f4c7a5f7c0",
+      "before": "50ef50556f972f3c18a49401dd4d090c42c2a181ad4f23ec4ccb9fb17b3fa4f9",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cstdio": {
+      "after": "021942e3777da48e7c12b7372a27e10088b503dfdda10cc3b8b7306267722864",
+      "before": "bb97306b2b31a592141c988a9d48566cc5a5899e6df5465eed8a6ef11e0a7a1b",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cstdlib": {
+      "after": "831439fc02ea61bc9d96b712022a7080f519a9088c987f94bd4d53ea8e72b662",
+      "before": "a3ecc6d6a87a1fc7d1fd11804c97f38502b3a67ad32687273f33066b7d0383b3",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/cstring": {
+      "after": "5913d559ee2d5d8fabb474264ff831dddfec6b1523938bb7d608027199b6fa19",
+      "before": "7a47424af2c448d6bca1c0cc74d871150cc28ab3c2458ec7f6cd3a0ca5d6b3f0",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/exception": {
+      "after": "0b726c91e639f2183657a6170c66be98c4171199c885adf3cd6bf2c792e7fd56",
+      "before": "dba0013ed644d6c76a68b979d309730f082f7e800e1b98d824c26bca5aa49d71",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/func_exception": {
+      "after": "7a4be77a2b5d2614b3ae778da135c63ec72ee7822a0b9f84e105e1b4a9e94f00",
+      "before": "e535c53729ed81022b8d7f868f075908b856a5fb5b322058eb2dc18cb191522e",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/functional": {
+      "after": "8a840c7b9c1903c229959c06aae51f8ba069354ce05c09419641cb5975e81993",
+      "before": "a27d8f443b095c5f10555e6635248be4c748e9ef9a1864bc96172e94653fca12",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/initializer_list": {
+      "after": "4ee87ede080bbc0a326c53da5434f81a27383ee22b1ffcb06e287d0a0415ef68",
+      "before": "11575e7cc7c8185522fe456f3fcd58e9c8c5bebb61d7e6fec2325709efb40cee",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/ios": {
+      "after": "6bcada1730d91e0801c3cb104cc7a174c1bdfff85064ee560d6976005fe47a51",
+      "before": "42364f54d7bb47594234f72c95a17961dfae16eaed44432187bf6f0af4a767b2",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/iosfwd": {
+      "after": "4c18301757d97b0d77aea3b86a25413dc2290a36b873d71da69f2de7a1de2ad3",
+      "before": "8736b5545a4bdfdca1c5e391bbbfcf11d1526d48db2893cf688be9928d9e2b5a",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/istream": {
+      "after": "99601ef45ef6f473643e37abf6b885c6296069146a964bd8c75c21dd6ee665c7",
+      "before": "9e67744e2c31630c1345c04974c37c4c135d23a64f0dbdca90a50224c4f99a79",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/istream_helpers": {
+      "after": "56613ba7c12e38c88b0b4198200a287fce14993c7d14ad4676a72bcce7fa37f1",
+      "before": "448f251b0ca5541ef92b865eb27ffa629c99c407d110a76aa461482cdea7f2d2",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/iterator": {
+      "after": "aeea11548bed9077830569c1bb22c221fbb600c485fa6cc47c973c51ee3cc973",
+      "before": "4d3a83781be3e856fe22a45d86c60cf4888775e46a3645c30d2bc899cbc8e697",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/iterator_base": {
+      "after": "be2f0b126e5c9290290cafc3b2c705ab357e51c56e6ad9e359c27969a424d546",
+      "before": "292863893a5fffacd7e24cbb67f041754b91db093cc1fdc03a5de0a6361ed7c4",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/limits": {
+      "after": "ed5c2184f03136ad867d2a33f51b67464893439cc72755c5d254ccd9ff439e78",
+      "before": "6538fe9abedd7c94122f7d1fe483ab152da2e6808c75dc57c868f52ddb06f11e",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/locale": {
+      "after": "8625252225693f9ca5e22a5c1d6a5c0d78d08bc12f30fe0e03eb133bb609638d",
+      "before": "8978d4f6fd838aa12e7802dd8776d51fff6bb55c9b35fd0562bc35e6a8a529e0",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/memory": {
+      "after": "95f546ae6a0ad11000bfd55c4edda100ae67690bf6415957152295b6d82a9b17",
+      "before": "7f51c8e1d13aaf9f75002f23a81980bdcac3302c12f152f6dfa39ca088cfc641",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/new": {
+      "after": "ad758f4ffa07eebc23eae649173ca51fccfdcf5f03956e49c438c0c09e1a94b7",
+      "before": "d82950f0a974c6e6684b264c47c02cf696edaa8930eff806ae668be4683084cb",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/ostream": {
+      "after": "f3893462934e01c35e5cba795f7531f3cbb25cd9a13d727d8bc487d3c731e941",
+      "before": "036acbf8101175fcacb3a95bb151b6ebeab9acf6385fdd3cf0a50e1cc7e18f8f",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/ostream_helpers": {
+      "after": "ab81af0821ff28f552c6008db7a362a2558df450e6eb69adc6240aeabbd25679",
+      "before": "6d60c6bed3aa57352c491627e48fb22cf1064fb8d968a68b1af3287b31c4cbf4",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/streambuf": {
+      "after": "f13ef6b5af54c6b538d24d938343f07b8d5dfd53ddf19296eec485c6a1bd0565",
+      "before": "22cb3c98b855747ad7b16432ebea5e7a3b617df7223feb2193e01c480052b5c6",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/string": {
+      "after": "f510edf591a9a27607cbb02c0657314fac6b7f59a211d38aacd233e70e32b152",
+      "before": "8bb8f6464dd16e3be95a05b1daa728c4e13412b4c0911b8b52236caf901ef27a",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/system_configuration.h": {
+      "after": "cece9e3afbdac1aee9f2b55996dfd219980f69198349f1e8eb9329e97f9b6f9a",
+      "before": "0cd8cc4a843c3b6df86cb30709240fa2813fc8557afd03278fcc6858634312b0",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/type_traits": {
+      "after": "7fec73dd8b68a46f5bd615cfac21278d73be6de8b471aa3c316f4b89aba671a0",
+      "before": "dcab71e4f036ad68d835af74b939adf1ae21d0790661283f0b3dcfc9d3f31c22",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/utility": {
+      "after": "9d7c780384936b31c8a7dbc0951e48a67e2f9f869ed941e020c1c37c2f94c584",
+      "before": "410707f30117686a4669cf27cc32fb7ab554ad3c155d43f27a24825256677f0e",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    },
+    "src/vector": {
+      "after": "7e6d6ac6ffe71e5a9ed0a310d20a96787291ed25a45461d05c48173295fbc6f3",
+      "before": "5a77b09bea96e14f90a04dffcc1d108363d571ea81f760008962e15b5c477b38",
+      "why": "actual AVR original forwarding body, native GCC include_next; no fake std types or global include guard"
+    }
+  },
+  "conditional_stdlib_forwarders": [
+    "algorithm",
+    "basic_definitions",
+    "cassert",
+    "cctype",
+    "cerrno",
+    "char_traits",
+    "climits",
+    "cmath",
+    "complex",
+    "cstddef",
+    "cstdio",
+    "cstdlib",
+    "cstring",
+    "exception",
+    "func_exception",
+    "functional",
+    "initializer_list",
+    "ios",
+    "iosfwd",
+    "istream",
+    "istream_helpers",
+    "iterator",
+    "iterator_base",
+    "limits",
+    "locale",
+    "memory",
+    "new",
+    "ostream",
+    "ostream_helpers",
+    "streambuf",
+    "string",
+    "system_configuration.h",
+    "type_traits",
+    "utility",
+    "vector"
+  ],
+  "deterministic_in_memory": true,
+  "examples": [
+    "examples/BoundedCoreSmoke/BoundedCoreSmoke.ino",
+    "examples/FixedCoreLUSmoke/FixedCoreLUSmoke.ino",
+    "examples/FixedFiniteHorizonGramians/FixedFiniteHorizonGramians.ino",
+    "examples/FixedKrylovRank/FixedKrylovRank.ino",
+    "examples/FixedLqrStep/FixedLqrStep.ino",
+    "examples/FixedStateSpaceObserver/FixedStateSpaceObserver.ino",
+    "examples/HeaterPid/HeaterPid.ino",
+    "examples/HysteresisTemperature/HysteresisTemperature.ino",
+    "examples/IndependentFixedGramiansSmoke/IndependentFixedGramiansSmoke.ino",
+    "examples/IndependentFixedKrylovSmoke/IndependentFixedKrylovSmoke.ino",
+    "examples/IndependentFixedStateSpaceSmoke/IndependentFixedStateSpaceSmoke.ino",
+    "examples/PortableControlSmoke/PortableControlSmoke.ino",
+    "examples/PortableV2DoubleSmoke/PortableV2DoubleSmoke.ino",
+    "examples/PortableV2FloatSmoke/PortableV2FloatSmoke.ino",
+    "examples/ScalarKalmanTinyCovarianceSmoke/ScalarKalmanTinyCovarianceSmoke.ino",
+    "examples/ScalarSignalEstimation/ScalarSignalEstimation.ino",
+    "examples/TwoTUProfile/TwoTUProfile.ino"
+  ],
+  "neutral_marker_type_references": 20,
+  "new_members": {
+    "docs/AVRSingleZipPrevious.md": {
+      "after": "72eab9f60258cc11113101377e462f179a1ce0990151dcad64b462778d8fb3a7",
+      "why": "unchanged historical AVR-only package scope"
+    },
+    "docs/ModernEigenProvider.md": {
+      "after": "7ef2685af20b6487b913ba6a764e60cbe5cc5aadf2eae1747cf8b453ef32be09",
+      "why": "unchanged historical modern provider guide"
+    },
+    "provenance/avr-singlezip-member-manifest.json": {
+      "after": "3e57625931891e6c7e1ad2bd05ee149f1110a188c24617f16f7c15cf0b5d3e14",
+      "why": "exact predecessor member manifest"
+    },
+    "provenance/modern-provider-provenance.json": {
+      "after": "8b0acbd85ee5ae23836f652f55e48dd944d47d1ccc1b20f4d4e26cbdf7088700",
+      "why": "exact original modern provider receipt"
+    },
+    "src/ControlLibraryEigenModern.h": {
+      "after": "d373b7b599fbb3df0d6a217f4da4c3e78735763259d0564fb83c21698479f082",
+      "why": "new guarded modern route and active ABI probe, native pending"
+    },
+    "src/control_library/arduino/arduino_eigen.hpp": {
+      "after": "1e00202659f00da2e743ecb89a334530c374e572c9039e9412f1167eea73a231",
+      "why": "exact already native-tested modern adapter"
+    }
+  },
+  "no_archive_or_live_or_native_write": true,
+  "planned_members": 670,
+  "planned_only_own_library_TU": [
+    "src/control_library/arduino/pristine_external/profile_anchor.cpp"
+  ],
+  "preserved_existing_members": 604,
+  "prior_inputs": {
+    "AVR": "d74a36db098bf8d9dba5a2c10f42fe158c8cad9ac85e6f8895707d8ef9868766",
+    "modern": "7147f226db33d9e5e33077046bd4fae4df44ea2348c1cdf78a690f1e77dcb105",
+    "modern_adapter": "1e00202659f00da2e743ecb89a334530c374e572c9039e9412f1167eea73a231"
+  },
+  "prospective_member_manifest_sha256": "1bc60c311bac3b8110afd2fa509797201ff09bc5193befa813785fcb4e9f313d",
+  "raw_AVRSTL_unchanged": 36,
+  "raw_Eigen_exact_once": 530,
+  "raw_Eigen_modifications": 0,
+  "requires_actual_default_build_and_runtime_matrix": true,
+  "root": "ControlLibraryArduino",
+  "status": "MULTIARCH_SOURCE_ROUTE_PLAN_NOT_NATIVE_NOT_RELEASE",
+  "unchanged_existing_API_AVR_headers": [
+    "src/ControlLibraryEigenPristineAVR.h",
+    "src/ControlLibraryEmbedded.h",
+    "src/control_library/arduino/fixed_finite_horizon_gramians.hpp",
+    "src/control_library/arduino/fixed_krylov_rank.hpp",
+    "src/control_library/arduino/fixed_lqr_step.hpp",
+    "src/control_library/arduino/fixed_state_space.hpp",
+    "src/control_library/arduino/pristine_external/avr_eigen_external_nested_v2b.hpp",
+    "src/control_library/arduino/pristine_external/avr_stdlib_adapter.hpp",
+    "src/control_library/arduino/pristine_external/bounded_eigen_storage_v2.hpp",
+    "src/control_library/arduino/pristine_external/pristine-config.hpp",
+    "src/control_library/embedded.hpp",
+    "src/control_library/embedded/blocks.hpp",
+    "src/control_library/embedded/controllers.hpp",
+    "src/control_library/embedded/core.hpp",
+    "src/control_library/embedded/estimators.hpp",
+    "src/control_library/embedded/filters.hpp"
+  ]
+}

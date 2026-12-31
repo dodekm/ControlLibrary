@@ -1,0 +1,351 @@
+\chapter{Covariance-based autoregressive prediction}\label{ch:yule-walker}
+\noindent\textbf{Evidence scope.} The exact canonical desktop implementation and its independently reviewed analytical reference are accompanied by a focused native tutorial that passed six checked cases. This is a scoped desktop result, not a full-library, installed-package, or all-platform validation.
+
+\section{Prediction from second-order moments}\label{sec:yw-model}
+Suppose $\{x_k\}$ is a real, zero-mean, second-order stationary scalar
+process with autocovariance
+\[
+ r_j=\mathbb E[x_kx_{k-j}],\qquad r_{-j}=r_j,\qquad r_0>0.
+\]
+Only the lags $r_0,\ldots,r_p$ are supplied to this method. A finite
+one-step linear predictor of order $p$ has the form
+\begin{equation}\label{eq:yw-predictor}
+ \hat x_{k|k-1}=\sum_{j=1}^p a_jx_{k-j},\qquad
+ e_k=x_k-\hat x_{k|k-1}.
+\end{equation}
+The predictor sign is positive: the noise-driven representation is
+$x_k=\sum_j a_j x_{k-j}+e_k$. Other texts sometimes use the coefficients
+of the polynomial $1+\sum_j b_j z^{-j}$, which here would be $b_j=-a_j$.
+For a nonzero constant mean, estimate or specify that mean separately
+and apply the predictor to centered data; this API does not fit an
+intercept. Autoregressive modeling of stationary series traces back
+to the work of Yule~\cite{clYwYule1927}; the recursive solution of
+structured prediction problems is associated with
+Levinson~\cite{clYwLevinson1946} and Durbin~\cite{clYwDurbin1960}.
+
+Write the squared prediction-error expectation as
+\begin{equation}\label{eq:yw-risk}
+ J_p(a)=r_0-2v_p^{\mathsf T}a+a^{\mathsf T}T_pa,\qquad
+ (T_p)_{ij}=r_{|i-j|},\quad (v_p)_i=r_i
+\end{equation}
+for $1\le i,j\le p$. This follows by expanding the square in
+\eqref{eq:yw-predictor}. In exact arithmetic a valid covariance block
+$T_{p+1}$ is positive semidefinite because every quadratic form is
+the expected square of a linear combination of consecutive samples.
+For the following unique, positive-error case we assume it is strictly
+positive definite. Differentiating \eqref{eq:yw-risk} then gives the
+Yule--Walker equations and their minimum error:
+\begin{equation}\label{eq:yw-normal}
+ T_p a^{(p)}=v_p,\qquad
+ V_p=r_0-v_p^{\mathsf T}a^{(p)}.
+\end{equation}
+The Hessian is $2T_p\succ0$, hence this is the unique global
+minimizer. Equivalently the residual is orthogonal in expectation to
+each of the $p$ lagged samples. Completing the square gives, for any
+alternative coefficients $b$,
+\[
+ J_p(b)=V_p+(b-a^{(p)})^{\mathsf T}T_p(b-a^{(p)}).
+\]
+This is optimal among linear functions of these lags, not necessarily
+among all nonlinear predictors. If the joint sample block is Gaussian,
+its conditional mean is linear. The finite-order residual need not
+be a white noise across time unless the model assumptions justify
+that additional property.
+
+\section{The Levinson--Durbin recursion}\label{sec:yw-recursion}
+A generic dense direct factorization would not exploit the Toeplitz
+structure. Suppose the order $k-1$ equations have been solved and
+$a=a^{(k-1)}$. Let $J$ be the reversal matrix, mapping the first
+component to the last and vice versa. Symmetric Toeplitz structure
+implies $JT_{k-1}J=T_{k-1}$, so
+$T_{k-1}Ja=Jv_{k-1}$. The enlarged system is
+\[
+ \begin{bmatrix}T_{k-1}&Jv_{k-1}\\
+ v_{k-1}^{\mathsf T}J&r_0\end{bmatrix}
+ \begin{bmatrix}b\\ \kappa_k\end{bmatrix}
+ =
+ \begin{bmatrix}v_{k-1}\\r_k\end{bmatrix}.
+\]
+The first block gives $b=a-\kappa_k Ja$. Inserting this into the
+last row yields
+\begin{equation}\label{eq:yw-reflection}
+ \kappa_k=\frac{r_k-\sum_{j=1}^{k-1}a_j^{(k-1)}r_{k-j}}
+ {V_{k-1}}.
+\end{equation}
+Indeed, the denominator is the Schur complement
+$r_0-v_{k-1}^{\mathsf T}a=V_{k-1}$. For $k=1$ the sums are empty
+and $V_0=r_0$. The coefficient update is simultaneous:
+\begin{equation}\label{eq:yw-update}
+ \begin{aligned}
+ a_j^{(k)}&=a_j^{(k-1)}-\kappa_k a_{k-j}^{(k-1)},
+     &&1\le j<k,\\
+ a_k^{(k)}&=\kappa_k .
+ \end{aligned}
+\end{equation}
+Using \eqref{eq:yw-normal} at order $k$ and inserting this update gives
+\[
+ \begin{aligned}
+ V_k
+ &=r_0-v_{k-1}^{\mathsf T}(a-\kappa_k Ja)-r_k\kappa_k\\
+ &=V_{k-1}-\kappa_k(r_k-v_{k-1}^{\mathsf T}Ja)\\
+ &=V_{k-1}(1-\kappa_k^2).
+ \end{aligned}
+\]
+It is convenient to store the dimensionless error $E_k=V_k/r_0$:
+\begin{equation}\label{eq:yw-normalized}
+ E_0=1,\quad
+ n_k=r_k-\sum_{j=1}^{k-1}a_j^{(k-1)}r_{k-j},\quad
+ \kappa_k=\frac{n_k}{r_0 E_{k-1}},\quad
+ E_k=E_{k-1}(1-\kappa_k^2).
+\end{equation}
+In exact arithmetic positive definite leading covariance blocks
+give $V_k>0$ and $|\kappa_k|<1$. One way to see the positive-pivot
+condition is the determinant identity
+$\det T_{k+1}=\det T_k\,V_k$, obtained by another Schur complement.
+For positive-definite covariance blocks, the identity also explains
+why later stages fail if the new innovation collapses. Multiplying
+all lags by a positive common factor leaves $\kappa_k$, $a^{(k)}$,
+and $E_k$ unchanged and multiplies $V_k$ by that factor.
+
+The ideal recursively defined prediction polynomial
+$P_k(z)=z^k-\sum_{j=1}^k a_j^{(k)}z^{k-j}$ satisfies
+$P_k(z)=zP_{k-1}(z)-\kappa_k z^{k-1}P_{k-1}(1/z)$ with $P_0=1$.
+For real coefficients the two polynomial factors
+$zP_{k-1}(z)$ and $z^{k-1}P_{k-1}(1/z)$ have equal modulus on the
+unit circle. If $P_{k-1}$ has all its roots strictly inside that
+circle and $|\kappa_k|<1$, the subtracted term is strictly smaller
+there. By Rouch\'e's theorem $P_k$ has the same number of interior
+roots as $zP_{k-1}$, namely $k$. Induction explains the stability of
+the exact recurrence. This proof assumes the coefficient update is
+exact; individually rounded stored coefficients need not obey that
+polynomial identity exactly. The API does not certify their poles.
+
+\section{Represented arithmetic and numerical boundaries}\label{sec:yw-implementation}
+The canonical function evaluates \eqref{eq:yw-normalized} without
+first rounding the entire lag sequence divided by $r_0$. It uses
+the original represented lag values and represented prior coefficients.
+The signed binary sum constructs the numerator; a strict necessary
+pairwise covariance bound $|r_k|<r_0$ is checked at every new stage.
+The product $r_0E_{k-1}$ is compared to $|n_k|$ before rounding the
+reflection coefficient. A nonpositive margin refuses the stage.
+This does not test the exact definiteness of an arbitrary input
+Toeplitz matrix: earlier stored coefficients and innovations are
+already rounded.
+
+An exponent-separated quotient is used as an approximation. For
+adjacent nonnegative binary64 candidates $\ell<h$, the exact
+midpoint comparison has the sign of
+\[
+ |n_k|-r_0E_{k-1}\ell
+       -\tfrac12 r_0E_{k-1}(h-\ell).
+\]
+The half is treated as an exponent shift, including when the gap is
+the smallest subnormal. This determines nearest-even rounding
+of the ratio for these represented operands. A bounded local
+correction and a fallback binary search of the nonnegative lattice
+implement the comparison; they are not an unbounded quotient walk.
+A rounded reflection of magnitude one is refused. Each paired
+coefficient update uses a fused multiply-add, and the next
+normalized error is rounded from the exact represented triple-product
+expression $E_{k-1}-E_{k-1}\kappa_k^2$.
+
+Before error rounding, this expression must be strictly greater than
+the applied floor
+\begin{equation}\label{eq:yw-floor}
+ E_{\min}=\max(\texttt{relative\_innovation\_floor},2^{-46}).
+\end{equation}
+A user can choose a larger floor in $[0,1)$, but cannot disable the
+intrinsic numerical conditioning guard. Equality fails. The guard
+can deliberately reject a mathematically positive-definite but
+very ill-conditioned input. Only after finite coefficient updates
+and positive finite rounded error have been obtained is the new
+order accepted. Failure returns the last completely accepted prefix;
+there is no partial update of that prefix.
+
+For each completed equation at order $q$, let
+\begin{equation}\label{eq:yw-certificate}
+ R_i=\sum_{j=1}^q T_{ij}a_j-r_i,\qquad
+ B_i=r_0+|r_i|+\sum_{j=1}^q |T_{ij}a_j|.
+\end{equation}
+The library checks $|R_i|\le\tau B_i$ exactly for the represented
+values. The approximate displayed maximum of the scaled row ratios
+is not itself the decision. A separate exact sign check applies to
+$r_0-\sum_j a_jr_j$. The corresponding approximate ratio to $r_0$
+is reported separately from the normalized error sequence. In ideal
+arithmetic the two error estimates coincide. With rounded previous
+updates the recurrence-reported $E_q$ and direct ratio may differ.
+The original-unit returned error is the rounded product $r_0E_q$ and
+may underflow to zero even when the direct numerator is positive.
+A zero residual tolerance demands exact represented equations; a
+numerically reasonable nonexact fit can fail by design. These
+certificates are not normwise forward-error, pole-stability or
+statistical confidence bounds.
+
+Within the order budget the recursive updates and the final full
+row check require $O(p^2)$ scalar terms, with a bounded amount of
+reflection-lattice work per stage. The coefficient, reflection,
+error and scratch vectors use $O(p)$ storage; only a fixed number
+of bounded accumulators is needed per row or comparison. No dense
+Toeplitz matrix is stored. The default order budget is 512, and the
+hard implementation maximum is 4096. This is a work/storage
+description, not a measured runtime bound. The strict floating
+environment requires nontrapping IEC 559 binary64 layout,
+nearest-even rounding, gradual underflow under the detected controls,
+and strict compiler arithmetic. The successful arithmetic probe
+restores the saved standard exception flags; later computations
+may raise flags. There is no unsupported-environment fallback.
+
+\section{Worked example: a stationary AR(2) covariance}\label{sec:yw-example}
+Take lags $r_0=1$, $r_1=1/2$, $r_2=7/16$ and $r_3=37/128$.
+The two-order system is
+\[
+ \begin{bmatrix}1&1/2\\1/2&1\end{bmatrix}
+ \begin{bmatrix}a_1\\a_2\end{bmatrix}
+ =\begin{bmatrix}1/2\\7/16\end{bmatrix}.
+\]
+The determinant is $3/4>0$ and direct elimination gives
+$a_1=3/8,\ a_2=1/4$. The new reflection numerator at the second
+stage is $7/16-(1/2)^2=3/16$, so the second reflection is
+$(3/16)/(3/4)=1/4$. The original coefficients are updated by
+\eqref{eq:yw-update}. The third lag equals
+$(3/8)(7/16)+(1/4)(1/2)=37/128$, hence the third reflection is zero.
+\begin{table}[htbp]
+ \centering
+ \caption{Exact analytical recursion for the supplied lag prefix.
+          These are calculated values, not new measured execution.}
+ \label{tab:yw-prefix}
+ \begin{tabular}{cclc}
+ \toprule
+ Order & New reflection & Coefficients in predictor order & $E_k$\\
+ \midrule
+ 0 & --- & empty & $1$\\
+ 1 & $1/2$ & $(1/2)$ & $3/4$\\
+ 2 & $1/4$ & $(3/8,1/4)$ & $45/64$\\
+ 3 & $0$   & $(3/8,1/4,0)$ & $45/64$\\
+ \bottomrule
+ \end{tabular}
+\end{table}
+All displayed coefficients and error values are exactly
+representable in binary64. The direct innovation at order two is
+\[
+ 1-(3/8)(1/2)-(1/4)(7/16)=45/64.
+\]
+The roots of $z^2-(3/8)z-1/4$ are $(3\pm\sqrt{73})/16$; their
+magnitudes are less than one. Thus this covariance prefix can be
+realized by a stable AR(2) model driven by white innovations of
+variance $45/64$, with the stated stationary variance and first
+two lag values. For example, if the most recent centered samples
+are $x_{k-1}=2$ and $x_{k-2}=-1$, the next prediction is
+$(3/8)2+(1/4)(-1)=1/2$, not a deterministic guarantee that
+the next sample equals $1/2$.
+
+\subsection{Two different reasons to stop}
+For the same first two lags, setting the floor to $45/64$ makes
+the order-one error $3/4$ strictly pass while the order-two error
+equals the floor. The expected status is \clapi{innovation_floor},
+completed order one, failed order two, with the original order-one
+coefficient and error sequence retained. A requested floor below
+$2^{-46}$ still applies $2^{-46}$. Indeed the valid strictly
+positive-definite order-one covariance $(1,1-2^{-47})$ has ideal
+error $2^{-46}-2^{-94}$ and is intentionally refused.
+
+A different stop occurs at lags $(1,1/2,1)$. The final lag equals
+$r_0$, violating the strict pairwise bound; order two is refused
+as \clapi{nonpositive_innovation}. Here too the order-one prefix
+remains, rather than a two-coefficient vector containing an
+unaccepted stage. A prefix is useful information, but does not
+constitute success for the originally requested order.
+
+\section{Public API and example program}\label{sec:yw-api}
+Include \nolinkurl{control_library/yule_walker.hpp} and link
+ControlLibrary.
+
+Call \nolinkurl{fit_yule_walker(covariance,options)}
+with a finite vector beginning with strictly positive lag zero.
+\clapi{YuleWalkerOptions} specifies the relative innovation floor,
+the row residual tolerance in $[0,1]$ (default $10^{-10}$) and the
+order budget. The floor must be finite and in $[0,1)$. Lag-zero-only
+input is valid and requests an empty order; it returns its
+zero-order innovation if the arithmetic is supported. Invalid
+input or options can throw \clapi{std::invalid_argument}, an
+over-budget request can throw \clapi{std::length_error}, and an
+unsupported detected arithmetic environment can throw
+\clapi{std::runtime_error}.
+
+The result includes requested/completed order, optional one-based
+failed order, the retained predictor coefficients and reflection
+coefficients, normalized errors including the initial 1,
+the applied floor, original-unit and direct innovation diagnostics,
+the residual display and exact row/sign booleans. Interpret
+\clapi{status} as follows:
+\begin{description}
+ \item[\clapi{success}] Full order, positive direct innovation,
+  and exact represented residual certificate passed.
+ \item[\clapi{nonpositive_innovation}] The strict raw lag-pair bound
+  failed, or the exact represented numerator magnitude was at least
+  the product $r_0E_{k-1}$ before reflection rounding.
+ \item[\clapi{innovation_floor}] Next computed error failed the
+  strict positive conditioning margin.
+ \item[\clapi{coefficient_range}] The rounded reflection had magnitude
+  at least one (even if its exact represented ratio was strictly
+  inside that bound) or was nonfinite, or the rounded error was not
+  positive finite, or a coefficient update was nonfinite.
+ \item[\clapi{inaccurate_solution}] All stages were completed,
+  but the final direct innovation or residual certificate failed.
+\end{description}
+The last case has no failed stage because the final check is
+separate. Earlier prefix failures keep their original status
+even though final diagnostics are provided for the prefix.
+Use \clapi{complete()} before interpreting the result as a
+numerically accepted fit of the requested order.
+
+\lstinputlisting[language=C++,caption={Public-API tutorial. The exact focused native run passed all six checked known-answer cases.}]{examples/yule-walker/example.cpp}
+
+The focused desktop tutorial was compiled in C++17 with strict
+floating-point options and linked directly with the verified existing
+strict method object. Compilation, linking and execution all exited
+successfully. It checked the complete three-lag known answer at the
+three scales $2^{-900}$, $1$ and $2^{900}$, equality with the innovation
+floor while retaining the accepted order-one prefix, rejection at the
+lag-pair bound, and the intrinsic floor on a strictly positive-definite
+order-one case. These are six checked cases, not six separately
+measured predictor trajectories. The program emitted the success marker
+\begin{center}
+\small\verb|YULE_WALKER_HANDBOOK_EXAMPLE_PASS cases=6|.
+\end{center}
+No numerical trace was emitted by this program. The companion CSV
+contains 15 \emph{analytical} rows: twelve ideal prefix stages for
+the three scales, and three expected rejection outcomes. These remain
+exact reference calculations, not observed runtime rows.
+
+The focused run reused the historical exact owner only after current
+source and dependency provenance was verified. The method owner was
+not recompiled for this tutorial. This is not a full installed-package,
+all-platform, real-data, or physical validation. The companion
+verification record
+\nolinkurl{verification/yule-walker-focused-native.json}
+identifies the exact execution and independent readback receipts; the
+small tutorial is a distinct check of the public API, not a
+replacement for the method's wider historical tests.
+
+\section{Model-building checklist}\label{sec:yw-limits}
+\begin{itemize}
+ \item Establish a stationary, centered modeling window and choose
+  how to estimate the covariance sequence. Missing data, drift,
+  colored disturbances and finite-window estimation can invalidate
+  the assumed covariance structure.
+ \item Choose the predictor order using separate identification
+  evidence. The function neither estimates the lags nor chooses
+  an order by a statistical criterion.
+ \item Keep the strict numerical floor and inspect the completed
+  prefix, residual certificate and direct innovation. A small
+  represented row residual alone does not establish a well-conditioned
+  identification problem.
+ \item Validate predictive performance on held-out time-series
+  data; assess residual autocorrelation and, if a noise-driven
+  AR model is needed, the stability of the represented polynomial.
+ \item Distinguish the ideal stationary model and analytical
+  identities from measured runtime, forecasting uncertainty
+  and a real process validation. None follows automatically from
+  numerical success.
+\end{itemize}

@@ -95,7 +95,7 @@ struct TwoStageLeastSquaresResult {
     double observation_variance{std::numeric_limits<double>::quiet_NaN()};
     /// @brief True when the observation variance was successfully estimated from the structural residuals.
     bool observation_variance_estimated{};
-    /// @brief True when both the coefficient fit and its covariance are available.
+    /// @return True when both the coefficient fit and its covariance are available.
     bool complete() const noexcept {
         return regression.complete();
     }

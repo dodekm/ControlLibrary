@@ -107,13 +107,18 @@ class SampledReferencePrefilter {
     SampledReferencePrefilter(const std::vector<ReferencePrefilterTap>& taps,const Vector& history,
                                const ReferencePrefilterOptions& options={});
     /// @brief Initialize with all prior raw inputs assumed equal to initial_reference.
+    /// @param taps Finite nonnegative factors (at least one positive pair).
+    /// @param initial_reference Finite constant raw-input prehistory value.
+    /// @param options Sample period and provided tap/delay caps.
     /// @return Prefilter using that explicit constant-prehistory convention.
     static SampledReferencePrefilter constant_prehistory(const std::vector<ReferencePrefilterTap>& taps,
                                double initial_reference,const ReferencePrefilterOptions& options={});
     /// @brief Evaluate the value for a finite raw reference without changing history or index.
+    /// @param raw_reference Finite raw reference at the current sample index.
     /// @return Exact represented normalized value and diagnostics at current index.
     ReferencePrefilterStep preview(double raw_reference) const;
     /// @brief Evaluate finite raw reference and then append it to history once.
+    /// @param raw_reference Finite raw reference at the current sample index.
     /// @throws std::invalid_argument If raw_reference is nonfinite.
     /// @throws std::overflow_error On sample-index overflow.
     /// @throws std::runtime_error On detected unsupported arithmetic or unresolved computation.
@@ -121,8 +126,10 @@ class SampledReferencePrefilter {
     ReferencePrefilterStep step(double raw_reference);
     /// @brief Replace chronological raw-input history and reset index to zero.
     /// Failure preserves prior memory.
+    /// @param history Exactly history_length() finite prior raw samples, oldest first; empty for zero delay.
     void reset(const Vector& history);
     /// @brief Fill history with an explicit finite constant and reset index to zero.
+    /// @param initial_reference Finite replacement constant raw-input prehistory value.
     void reset_constant_prehistory(double initial_reference);
     /// @return Number of positive taps retained (including duplicate lags).
     std::size_t active_taps() const noexcept {return taps_.size();}

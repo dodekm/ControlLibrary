@@ -46,6 +46,7 @@ set(CONTROLLIBRARY_SOURCES
     src/boundary_value.cpp
     src/hybrid_simulation.cpp
     src/statistics.cpp
+    src/overlapping_allan_variance.cpp
     src/experiment_design.cpp
     src/output_sensitivity.cpp
     src/regression.cpp
@@ -55,6 +56,7 @@ set(CONTROLLIBRARY_SOURCES
     src/yule_walker.cpp
     src/polynomial_endpoint_filter.cpp
     src/hampel_filter.cpp
+    src/scalar_interval_state_estimator.cpp
     src/robust_least_squares.cpp
     src/analysis.cpp
     src/optimal.cpp
@@ -86,6 +88,7 @@ set(CONTROLLIBRARY_SOURCES
     src/fixed_gain_compensator.cpp
     src/repetitive_compensator.cpp
     src/paired_extremum_seeking.cpp
+    src/gaussian_chance_constraint.cpp
     src/mpc.cpp
     src/explicit_linear_mpc.cpp
     src/tube_linear_mpc.cpp
@@ -192,8 +195,11 @@ if(_controllibrary_pbc_strict_fp)
     set_property(SOURCE src/yule_walker.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
     set_property(SOURCE src/polynomial_endpoint_filter.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
     set_property(SOURCE src/hampel_filter.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
+    set_property(SOURCE src/overlapping_allan_variance.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
+    set_property(SOURCE src/scalar_interval_state_estimator.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
     set_property(SOURCE src/repetitive_compensator.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
     set_property(SOURCE src/paired_extremum_seeking.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
+    set_property(SOURCE src/gaussian_chance_constraint.cpp APPEND PROPERTY COMPILE_OPTIONS ${_controllibrary_pbc_strict_fp})
 endif()
 if(CONTROLLIBRARY_ENABLE_NLP_PROFILE)
     target_compile_definitions(ControlLibrary PRIVATE CONTROLLIBRARY_ENABLE_NLP_PROFILE=1)
@@ -232,7 +238,7 @@ set(CONTROLLIBRARY_EXAMPLES
     pendulum identification particle_filter inverse_kinematics frequency_response_batch
     nonlinear_trajectory robot_drive thermal_identification explicit_and_tube_mpc
     joint_nonlinear_mpc continuous_joint_nmpc nonlinear_tube_speed_control thermal_experiment
-    thermal_reduction_smoothing robust_servo_design finite_horizon_gramians square_root_recursive_least_squares total_least_squares covariance_intersection pid_tuning feedback_linearization_consumer scalar_reference_governor_consumer smith_delay_predictor_consumer reference_prefilter_consumer fixed_gain_compensator_consumer scalar_set_membership_consumer page_cusum_consumer repetitive_compensator_consumer yule_walker_consumer paired_extremum_seeking_consumer polynomial_endpoint_filter_consumer hampel_filter_consumer)
+    thermal_reduction_smoothing robust_servo_design finite_horizon_gramians square_root_recursive_least_squares total_least_squares covariance_intersection pid_tuning feedback_linearization_consumer scalar_reference_governor_consumer smith_delay_predictor_consumer reference_prefilter_consumer fixed_gain_compensator_consumer scalar_set_membership_consumer page_cusum_consumer repetitive_compensator_consumer yule_walker_consumer paired_extremum_seeking_consumer polynomial_endpoint_filter_consumer hampel_filter_consumer overlapping_allan_variance_consumer scalar_interval_state_estimator_consumer gaussian_chance_constraint_consumer)
 foreach(example_name IN LISTS CONTROLLIBRARY_EXAMPLES)
     set(example_source "examples/${example_name}.cpp")
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${example_source}")
@@ -300,10 +306,10 @@ if(_controllibrary_tests)
         "-DCONTROLLIBRARY_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}")
 
     set(CONTROLLIBRARY_TESTS
-        modeling optimal optimization scalar_optimization scalar_root nelder_mead controllers pid_tuning scheduled_state_feedback super_twisting backstepping feedback_linearization passivity_damping_injection passivity_damping_fenv scalar_reference_governor smith_delay_predictor reference_prefilter reference_prefilter_local_budget fixed_gain_compensator repetitive_compensator paired_extremum_seeking robotics discretization first_order_hold finite_horizon_gramians interconnections interpolation natural_smoothing_spline
+        modeling optimal optimization scalar_optimization scalar_root nelder_mead controllers pid_tuning scheduled_state_feedback super_twisting backstepping feedback_linearization passivity_damping_injection passivity_damping_fenv scalar_reference_governor smith_delay_predictor reference_prefilter reference_prefilter_local_budget fixed_gain_compensator repetitive_compensator paired_extremum_seeking gaussian_chance_constraint robotics discretization first_order_hold finite_horizon_gramians interconnections interpolation natural_smoothing_spline
         trajectory_optimization differentiation ode statistics robust_least_squares
         continuous_discrete_ekf rigid_body_dynamics boundary_value experiment_design quadratic_program
-        nonlinear_program multiple_shooting continuous_nmpc scenario_nmpc output_sensitivity regression square_root_recursive_least_squares scalar_set_membership page_cusum yule_walker polynomial_endpoint_filter hampel_filter unscented_kalman_filter
+        nonlinear_program multiple_shooting continuous_nmpc scenario_nmpc output_sensitivity regression square_root_recursive_least_squares scalar_set_membership page_cusum yule_walker polynomial_endpoint_filter hampel_filter overlapping_allan_variance scalar_interval_state_estimator unscented_kalman_filter
         covariance_intersection particle_filter moving_horizon_estimation parametric_quadratic_program semidefinite_program
         robust_state_feedback robust_output_feedback frequency_response_design frequency_robustness explicit_linear_mpc tube_linear_mpc tube_nonlinear_mpc iterative_lqr hybrid_simulation
         arx era kalman_smoother linear_gaussian_noise_em krylov lyapunov sylvester model_reduction sparse_quadratic_program steady_state_target tracking_design quadrature total_least_squares pbh_analysis fir trust_region lbfgs spectral_projected_gradient nonlinear_system_newton l1_proximal_gradient ransac_regression equality_augmented_lagrangian equality_constrained_least_squares nonnegative_least_squares persistent_excitation multivariate_whiteness parameter_estimability d_optimal_measurements d_optimal_allocation anderson_acceleration isotonic_regression weighted_total_variation capped_simplex_projection bounded_least_squares group_sparse_least_squares variable_projection profile_least_squares sandwich_covariance cluster_sandwich_covariance recursive_residual_diagnostics leave_group_out_least_squares bounded_huber_regression gaussian_imputation ridge_regularization_path linear_quantile_regression box_nonlinear_least_squares covariance_shrinkage orthogonal_matching_pursuit snapshot_pod a_optimal_measurements canonical_correlation simpls_regression snapshot_dmd nonnegative_matrix_factorization randomized_svd pivoted_cholesky frequent_directions principal_component_pursuit deterministic_subspace_realization)
@@ -347,10 +353,19 @@ if(_controllibrary_tests)
         if(_controllibrary_pbc_strict_fp AND test_name STREQUAL "hampel_filter")
             target_compile_options(test_${test_name} PRIVATE ${_controllibrary_pbc_strict_fp})
         endif()
+        if(_controllibrary_pbc_strict_fp AND test_name STREQUAL "overlapping_allan_variance")
+            target_compile_options(test_${test_name} PRIVATE ${_controllibrary_pbc_strict_fp})
+        endif()
+        if(_controllibrary_pbc_strict_fp AND test_name STREQUAL "scalar_interval_state_estimator")
+            target_compile_options(test_${test_name} PRIVATE ${_controllibrary_pbc_strict_fp})
+        endif()
         if(_controllibrary_pbc_strict_fp AND test_name STREQUAL "repetitive_compensator")
             target_compile_options(test_${test_name} PRIVATE ${_controllibrary_pbc_strict_fp})
         endif()
         if(_controllibrary_pbc_strict_fp AND test_name STREQUAL "paired_extremum_seeking")
+            target_compile_options(test_${test_name} PRIVATE ${_controllibrary_pbc_strict_fp})
+        endif()
+        if(_controllibrary_pbc_strict_fp AND test_name STREQUAL "gaussian_chance_constraint")
             target_compile_options(test_${test_name} PRIVATE ${_controllibrary_pbc_strict_fp})
         endif()
         add_test(NAME ${test_name} COMMAND test_${test_name})
@@ -589,7 +604,7 @@ set(CPACK_SOURCE_GENERATOR "TGZ;ZIP")
 # silently produce an empty archive for a checkout nested below that directory.
 # Package a source-only component; never walk build trees or local dotfiles.
 set(_source_component ControlLibrarySources)
-install(FILES CMakeLists.txt README.md CONTRIBUTING.md LICENSE
+install(FILES CMakeLists.txt README.md CONTRIBUTING.md LICENSE .gitattributes
     DESTINATION . COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
 install(FILES .clang-format .gitignore
     DESTINATION . COMPONENT ${_source_component} EXCLUDE_FROM_ALL OPTIONAL)
@@ -608,6 +623,272 @@ install(FILES tests/isotonic_exact_reference.py
     tests/cluster_covariance_exact_reference.py
     tests/smoothing_spline_exact_reference.py
     DESTINATION tests COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+# Arduino provider recipe is source distribution only: never compile, fetch or install
+# it with the desktop binary. Keep this explicit allowlist to exclude generated Eigen trees.
+install(FILES
+    arduino/eigen/README.md
+    arduino/eigen/provider.lock.json
+    DESTINATION arduino/eigen COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/adapter/LICENSE-MIT.txt
+    DESTINATION arduino/eigen/adapter COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/adapter/avr-root-shims/algorithm
+    arduino/eigen/adapter/avr-root-shims/cassert
+    arduino/eigen/adapter/avr-root-shims/cerrno
+    arduino/eigen/adapter/avr-root-shims/cfloat
+    arduino/eigen/adapter/avr-root-shims/climits
+    arduino/eigen/adapter/avr-root-shims/cmath
+    arduino/eigen/adapter/avr-root-shims/complex
+    arduino/eigen/adapter/avr-root-shims/cstddef
+    arduino/eigen/adapter/avr-root-shims/cstdlib
+    arduino/eigen/adapter/avr-root-shims/cstring
+    arduino/eigen/adapter/avr-root-shims/functional
+    arduino/eigen/adapter/avr-root-shims/limits
+    DESTINATION arduino/eigen/adapter/avr-root-shims COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/adapter/avr/src/control_library/arduino/arduino_eigen.hpp
+    DESTINATION arduino/eigen/adapter/avr/src/control_library/arduino COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/adapter/src/control_library/arduino/arduino_eigen.hpp
+    arduino/eigen/adapter/src/control_library/arduino/avr_eigen_std.hpp
+    DESTINATION arduino/eigen/adapter/src/control_library/arduino COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/licenses/COPYING.APACHE
+    arduino/eigen/licenses/COPYING.BSD
+    arduino/eigen/licenses/COPYING.GPL
+    arduino/eigen/licenses/COPYING.LGPL
+    arduino/eigen/licenses/COPYING.MINPACK
+    arduino/eigen/licenses/COPYING.MPL2
+    arduino/eigen/licenses/COPYING.README
+    DESTINATION arduino/eigen/licenses COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/patches/eigen-3.4.1-avr-stock-v4.patch
+    DESTINATION arduino/eigen/patches COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/profiles/avr-stock-fixed/library.properties
+    DESTINATION arduino/eigen/profiles/avr-stock-fixed COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/profiles/avr-stock-fixed/src/ControlLibraryEigen.h
+    DESTINATION arduino/eigen/profiles/avr-stock-fixed/src COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/profiles/modern-pristine/library.properties
+    DESTINATION arduino/eigen/profiles/modern-pristine COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen/profiles/modern-pristine/src/ControlLibraryEigen.h
+    DESTINATION arduino/eigen/profiles/modern-pristine/src COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    tools/generate_arduino_eigen.py
+    tools/test_generate_arduino_eigen.py
+    DESTINATION tools COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+
+# Alternate raw-file-pristine AVR provider and single-ZIP embedded API recipes.
+# Source inputs only; no generated ZIPs, installed upstream headers or build outputs.
+install(FILES
+    arduino/control-library-avr-experimental/control-api.lock.json
+    arduino/control-library-avr-experimental/generate.py
+    DESTINATION arduino/control-library-avr-experimental COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/README.md
+    arduino/control-library-avr-experimental/files/library.properties
+    DESTINATION arduino/control-library-avr-experimental/files COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/docs/arduino-eigen-fixed-gramians.md
+    arduino/control-library-avr-experimental/files/docs/arduino-eigen-fixed-krylov-rank.md
+    arduino/control-library-avr-experimental/files/docs/arduino-eigen-fixed-lqr-step.md
+    arduino/control-library-avr-experimental/files/docs/arduino-eigen-fixed-state-space.md
+    arduino/control-library-avr-experimental/files/docs/embedded-foundation.md
+    arduino/control-library-avr-experimental/files/docs/embedded-portable-v2.md
+    DESTINATION arduino/control-library-avr-experimental/files/docs COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/FixedFiniteHorizonGramians/FixedFiniteHorizonGramians.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/FixedFiniteHorizonGramians COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/FixedKrylovRank/FixedKrylovRank.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/FixedKrylovRank COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/FixedLqrStep/FixedLqrStep.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/FixedLqrStep COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/FixedStateSpaceObserver/FixedStateSpaceObserver.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/FixedStateSpaceObserver COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/HeaterPid/HeaterPid.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/HeaterPid COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/HysteresisTemperature/HysteresisTemperature.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/HysteresisTemperature COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/IndependentFixedGramiansSmoke/IndependentFixedGramiansSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/IndependentFixedGramiansSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/IndependentFixedKrylovSmoke/IndependentFixedKrylovSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/IndependentFixedKrylovSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/IndependentFixedStateSpaceSmoke/IndependentFixedStateSpaceSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/IndependentFixedStateSpaceSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/PortableControlSmoke/PortableControlSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/PortableControlSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/PortableV2DoubleSmoke/PortableV2DoubleSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/PortableV2DoubleSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/PortableV2FloatSmoke/PortableV2FloatSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/PortableV2FloatSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/ScalarKalmanTinyCovarianceSmoke/ScalarKalmanTinyCovarianceSmoke.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/ScalarKalmanTinyCovarianceSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/examples/ScalarSignalEstimation/ScalarSignalEstimation.ino
+    DESTINATION arduino/control-library-avr-experimental/files/examples/ScalarSignalEstimation COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/src/ControlLibrary.h
+    arduino/control-library-avr-experimental/files/src/ControlLibraryEigen.h
+    arduino/control-library-avr-experimental/files/src/ControlLibraryEmbedded.h
+    DESTINATION arduino/control-library-avr-experimental/files/src COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/src/control_library/embedded.hpp
+    DESTINATION arduino/control-library-avr-experimental/files/src/control_library COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/src/control_library/arduino/fixed_finite_horizon_gramians.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/arduino/fixed_krylov_rank.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/arduino/fixed_lqr_step.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/arduino/fixed_state_space.hpp
+    DESTINATION arduino/control-library-avr-experimental/files/src/control_library/arduino COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library-avr-experimental/files/src/control_library/embedded/blocks.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/embedded/controllers.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/embedded/core.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/embedded/estimators.hpp
+    arduino/control-library-avr-experimental/files/src/control_library/embedded/filters.hpp
+    DESTINATION arduino/control-library-avr-experimental/files/src/control_library/embedded COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/generate.py
+    DESTINATION arduino/eigen-avr-experimental COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/files/README.md
+    arduino/eigen-avr-experimental/files/library.properties
+    DESTINATION arduino/eigen-avr-experimental/files COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/files/examples/BoundedCoreSmoke/BoundedCoreSmoke.ino
+    DESTINATION arduino/eigen-avr-experimental/files/examples/BoundedCoreSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/files/examples/FixedCoreLUSmoke/FixedCoreLUSmoke.ino
+    DESTINATION arduino/eigen-avr-experimental/files/examples/FixedCoreLUSmoke COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/files/examples/TwoTUProfile/TwoTUProfile.ino
+    arduino/eigen-avr-experimental/files/examples/TwoTUProfile/demo.cpp
+    arduino/eigen-avr-experimental/files/examples/TwoTUProfile/demo.hpp
+    DESTINATION arduino/eigen-avr-experimental/files/examples/TwoTUProfile COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/files/src/ControlLibraryEigenPristineAVR.h
+    arduino/eigen-avr-experimental/files/src/limits
+    DESTINATION arduino/eigen-avr-experimental/files/src COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/files/src/control_library/arduino/pristine_external/avr_eigen_external_nested_v2b.hpp
+    arduino/eigen-avr-experimental/files/src/control_library/arduino/pristine_external/avr_stdlib_adapter.hpp
+    arduino/eigen-avr-experimental/files/src/control_library/arduino/pristine_external/bounded_eigen_storage_v2.hpp
+    arduino/eigen-avr-experimental/files/src/control_library/arduino/pristine_external/pristine-config.hpp
+    arduino/eigen-avr-experimental/files/src/control_library/arduino/pristine_external/profile_anchor.cpp
+    DESTINATION arduino/eigen-avr-experimental/files/src/control_library/arduino/pristine_external COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/licenses/ControlLibrary-adapter-MIT.txt
+    DESTINATION arduino/eigen-avr-experimental/licenses COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.APACHE
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.BSD
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.GPL
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.LGPL
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.MINPACK
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.MPL2
+    arduino/eigen-avr-experimental/licenses/Eigen/COPYING.README
+    DESTINATION arduino/eigen-avr-experimental/licenses/Eigen COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/eigen-avr-experimental/locks/avrstl-provider.lock.json
+    arduino/eigen-avr-experimental/locks/eigen-provider.lock.json
+    arduino/eigen-avr-experimental/locks/package-profile.lock.json
+    DESTINATION arduino/eigen-avr-experimental/locks COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    arduino/control-library/README.md
+    arduino/control-library/_v3_marker_guard.py
+    arduino/control-library/canonical.lock.json
+    arduino/control-library/generate.py
+    arduino/control-library/plan-v2b-resolver.py
+    arduino/control-library/plan.py
+    arduino/control-library/planning-proof.json
+    arduino/control-library/resolver-v2b-proof.json
+    arduino/control-library/validation-matrix.json
+    DESTINATION arduino/control-library COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+# The modular handbook is source-distribution documentation only. Include only
+# registered chapter sources, exact observed data and its required vector
+# figure; never walk generated chapter PDFs, page renders, logs or caches.
+install(FILES
+    handbook/README.md
+    handbook/chapters.json
+    handbook/handbook.tex
+    DESTINATION handbook COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/chapters/scalar-root/body.tex
+    handbook/chapters/scalar-root/references.bib
+    handbook/chapters/scalar-root/standalone.tex
+    DESTINATION handbook/chapters/scalar-root COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/chapters/scalar-root/figures/scalar-root-trace.pdf
+    DESTINATION handbook/chapters/scalar-root/figures COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/examples/scalar-root/CMakeLists.txt
+    handbook/examples/scalar-root/README.md
+    handbook/examples/scalar-root/analytical-reference.csv
+    handbook/examples/scalar-root/analytical-reference.json
+    handbook/examples/scalar-root/example.cpp
+    handbook/examples/scalar-root/observed-terminal.csv
+    handbook/examples/scalar-root/observed-trace.csv
+    handbook/examples/scalar-root/plot_trace.py
+    DESTINATION handbook/examples/scalar-root COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/shared/macros.tex
+    handbook/shared/preamble.tex
+    DESTINATION handbook/shared COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/verification/scalar-root-actual.json
+    handbook/verification/scalar-root.json
+    DESTINATION handbook/verification COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/chapters/arduino-embedded-profile/body.tex
+    handbook/chapters/arduino-embedded-profile/refs.bib
+    handbook/chapters/arduino-embedded-profile/standalone.tex
+    DESTINATION handbook/chapters/arduino-embedded-profile COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/chapters/page-cusum/analytical-reference.csv
+    handbook/chapters/page-cusum/body.tex
+    handbook/chapters/page-cusum/calibration-analytic-enumeration.csv
+    handbook/chapters/page-cusum/references.bib
+    handbook/chapters/page-cusum/standalone.tex
+    DESTINATION handbook/chapters/page-cusum COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/chapters/yule-walker/body.tex
+    handbook/chapters/yule-walker/references.bib
+    handbook/chapters/yule-walker/standalone.tex
+    DESTINATION handbook/chapters/yule-walker COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/examples/page-cusum/inline-example.cpp
+    DESTINATION handbook/examples/page-cusum COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/examples/yule-walker/README.md
+    handbook/examples/yule-walker/analytic-reference.csv
+    handbook/examples/yule-walker/example.cpp
+    DESTINATION handbook/examples/yule-walker COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/shared/embedded-method-primary-refs.bib
+    DESTINATION handbook/shared COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
+install(FILES
+    handbook/verification/arduino-embedded-profile.json
+    handbook/verification/page-cusum-focused-inline-native.json
+    handbook/verification/page-cusum.json
+    handbook/verification/yule-walker-focused-native.json
+    handbook/verification/yule-walker.json
+    DESTINATION handbook/verification COMPONENT ${_source_component} EXCLUDE_FROM_ALL)
 install(DIRECTORY src include tests examples benchmarks cmake docs
     DESTINATION . COMPONENT ${_source_component} EXCLUDE_FROM_ALL
     FILES_MATCHING PATTERN "*.cpp" PATTERN "*.hpp" PATTERN "*.md"

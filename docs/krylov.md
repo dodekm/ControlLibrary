@@ -55,6 +55,17 @@ unregularized least-squares problem can square its condition number.
   When a stopping bound or RHS norm is subnormal, compare exponent-separated
   norms and bounds before rounding them into the diagnostic binary64 norm.
   Thus equal rounded diagnostics do not imply that the tolerance was met.
+  A displayed positive absolute-tolerance tie on a freshly recomputed residual
+  is also rejected when an exact sum of represented residual squares exceeds
+  the squared absolute tolerance and the exact product of relative tolerance
+  and the RHS L1 norm is no larger than that absolute tolerance (or the
+  relative tolerance is zero). The L1 norm is a sufficient upper bound on the
+  RHS L2 norm. An unresolved relative-dominated or near-boundary case keeps
+  the ordinary numerical norm comparison. The guarded diagnostic remains
+  rounded; neither this narrow exact check nor the scaled subnormal check
+  provides an interval-certified exact-real residual bound in every case.
+  The exact cold check uses linear work and existing fixed-size accumulator
+  storage, with no change to callback budgets or ordinary recursive triggers.
   The absolute tolerance has the units of the right-hand side. Choose it
   explicitly for a zero or noisy right-hand side. A small residual is not a
   bound on relative solution error independent of conditioning.

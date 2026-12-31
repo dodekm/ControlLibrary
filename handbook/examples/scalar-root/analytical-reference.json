@@ -1,0 +1,69 @@
+{
+  "adjacent": {
+    "a_binary64": "0x1.0000000000000p+0",
+    "a_exact": "1",
+    "adjacent": true,
+    "b_binary64": "0x1.0000000000001p+0",
+    "b_exact": "4503599627370497/4503599627370496",
+    "endpoint_residuals": [
+      "-1/9007199254740992",
+      "1/9007199254740992"
+    ],
+    "expected_evaluations": 2,
+    "expected_iterations": 0,
+    "expected_status": "tolerance_not_met",
+    "root_exact": "9007199254740993/9007199254740992",
+    "tolerance_exact": "1/18014398509481984",
+    "width_exact": "1/4503599627370496"
+  },
+  "affine": {
+    "exact_fraction": "11/24",
+    "expected_evaluations": 3,
+    "expected_iterations": 1,
+    "represented_fraction_exact": "8256599316845909/18014398509481984",
+    "represented_fraction_hex": "0x1.d555555555555p-2",
+    "rounded_fma_hex": "0x1.4000000000000p+0",
+    "trace": [
+      [
+        "-2",
+        "-13/4"
+      ],
+      [
+        "4",
+        "11/4"
+      ],
+      [
+        "5/4",
+        "0"
+      ]
+    ],
+    "unrounded_fma_exact": "11258999068426241/9007199254740992",
+    "unrounded_fma_minus_root": "1/9007199254740992"
+  },
+  "cosine": {
+    "certificate_width_exact": "1/1461501637330902918203684832716283019655932542976",
+    "derivation": "alternating rational Taylor enclosure + 160 exact bisection comparisons on [0,1]",
+    "lower_display_rounded": "0.7390851332151606416553120876738734040134117589000872399126551926",
+    "lower_exact": "135021766540110722297383101970721296032382134213/182687704666362864775460604089535377456991567872",
+    "upper_display_rounded": "0.7390851332151606416553120876738734040134117589007714676784387947",
+    "upper_exact": "1080174132320885778379064815765770368259057073705/1461501637330902918203684832716283019655932542976"
+  },
+  "kind": "INDEPENDENT_ANALYTICAL_REFERENCE_NOT_CPP_EXECUTION",
+  "same_sign": {
+    "ends": [
+      "-2",
+      "2"
+    ],
+    "expected_evaluations": 2,
+    "expected_iterations": 0,
+    "expected_status": "infeasible",
+    "interior_roots": [
+      "-1",
+      "1"
+    ],
+    "residuals": [
+      "3",
+      "3"
+    ]
+  }
+}

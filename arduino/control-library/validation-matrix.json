@@ -1,0 +1,527 @@
+{
+  "additional_old_first_Uno_coinstalled_smoke": {
+    "canonical_selected": true,
+    "log_sha256": "ac778d33a86db0db419a4848962fb9da5c96113e40bbedc5b9caa181b2e9e438",
+    "old_provider_not_used": true,
+    "program_bytes": 3058,
+    "same_canonical_only_ELF_sha256": "874f513ae0ca3040de927e743e26d91621ec43934e07307ba8c54389fff1f846",
+    "same_canonical_only_HEX_sha256": "4808c839edf357fd5587a42ff196b3d4bf189c2f7a27e144658510e4aac25bfe",
+    "static_SRAM_bytes": 23
+  },
+  "all_51_compile_link_success": true,
+  "boards": [
+    {
+      "all_17_compile_link_success": true,
+      "core_version": "1.8.8",
+      "exact_receipt_sha256": "7f0b3cb11a58cba010e46b60182d61e4e90f4d0a0b91f43af035d056483e285d",
+      "examples": [
+        {
+          "elf_sha256": "3d3846d5396474625352ef7b49e0b94b73782d42060a8ef399b4fb9208c9e139",
+          "exit": 0,
+          "flash": 4008,
+          "log_sha256": "954e53696353c5af58ea6c798b87d00ec14972f5cbf361d91b5ce3b7ce0692bb",
+          "name": "BoundedCoreSmoke",
+          "selected": true,
+          "static_ram": 48
+        },
+        {
+          "elf_sha256": "bdcca3fce25777abcd69b230c0cdfb78ff817d195617a573daebcd8eafd9da1a",
+          "exit": 0,
+          "flash": 4334,
+          "log_sha256": "f68d681421bc5ab1f61e478d52e0e09dc8745f90b0a5fb11a9a6ec5ba60af823",
+          "name": "FixedCoreLUSmoke",
+          "selected": true,
+          "static_ram": 40
+        },
+        {
+          "elf_sha256": "1a18c2c21fb4a052664126a5959dd9c4b2674dfb3b43f9a9517373eff5c23021",
+          "exit": 0,
+          "flash": 5766,
+          "log_sha256": "df98e68e576abc247aea113f69d8a0f697a291dc6e369c8a673a1cba445b2ca6",
+          "name": "FixedFiniteHorizonGramians",
+          "selected": true,
+          "static_ram": 15
+        },
+        {
+          "elf_sha256": "f67c2b128d1c5c44e507c9d0e0b7927622d94a87fa1a8c1aea9f9d4a4c2e5909",
+          "exit": 0,
+          "flash": 7002,
+          "log_sha256": "4237aeb5e3429817d7f57be01eef6a1477b289340bd0c80610595ee72ae96310",
+          "name": "FixedKrylovRank",
+          "selected": true,
+          "static_ram": 16
+        },
+        {
+          "elf_sha256": "11052f4a3a86e5c2e5593d7a9c8eaa965fda5cfb63d37976d579a1ad0c9c239e",
+          "exit": 0,
+          "flash": 20520,
+          "log_sha256": "1e236627030871ad29ad77c646f1221ddb55e230fa22407dfb5d36b8e62ee618",
+          "name": "FixedLqrStep",
+          "selected": true,
+          "static_ram": 30
+        },
+        {
+          "elf_sha256": "38c312b162d9fd2fb501b154ab39c751f34dceaf422762b385211439178330ef",
+          "exit": 0,
+          "flash": 4782,
+          "log_sha256": "4555340cb3d2fd3332577aefbf69ae38d02da53aafb393e32cebe9ea0bd4005e",
+          "name": "FixedStateSpaceObserver",
+          "selected": true,
+          "static_ram": 133
+        },
+        {
+          "elf_sha256": "23ea5349cc6ae8cb7c7ed954d35aef372ed435185864e3882f090afc7b1406ad",
+          "exit": 0,
+          "flash": 5732,
+          "log_sha256": "c10b8b857b958161d9a4324c4ad8986c4d1a70be2b282e0d6da399e0681e22c4",
+          "name": "HeaterPid",
+          "selected": true,
+          "static_ram": 285
+        },
+        {
+          "elf_sha256": "341adf83b1396084f04f791687c18137b0625cb825e02608a768d0e453564097",
+          "exit": 0,
+          "flash": 3952,
+          "log_sha256": "5c8347538957cd990b75960d6ffd2c67aa79912603e437eca16b9df439aaa0e3",
+          "name": "HysteresisTemperature",
+          "selected": true,
+          "static_ram": 246
+        },
+        {
+          "elf_sha256": "ce8b4514697b905c3f6c7c7d8181dc869e73e11a384df4341d0321ea7a4c2521",
+          "exit": 0,
+          "flash": 7468,
+          "log_sha256": "bfbdbf028e99f27a05d46c53152b377d443b93976783e18667dabb3c38561c84",
+          "name": "IndependentFixedGramiansSmoke",
+          "selected": true,
+          "static_ram": 120
+        },
+        {
+          "elf_sha256": "d3f3ee41b0978dfd7505c11eb59a1dac09065e469974b39a07e2d368fb9ee77e",
+          "exit": 0,
+          "flash": 17892,
+          "log_sha256": "894a3d9f0a99d906dc1656822ec1d93e85bfb66ea4ed754ed3cbc8db89e8d310",
+          "name": "IndependentFixedKrylovSmoke",
+          "selected": true,
+          "static_ram": 172
+        },
+        {
+          "elf_sha256": "f2d7792ce0c25f1fca1b3239bc446ea3f34d8b30664149c52991dbf3ad0063c5",
+          "exit": 0,
+          "flash": 5110,
+          "log_sha256": "71e920a9ba524a2a94842c38603bcd9e3e7e2949619aa4f92d98fe91138665ba",
+          "name": "IndependentFixedStateSpaceSmoke",
+          "selected": true,
+          "static_ram": 197
+        },
+        {
+          "elf_sha256": "874f513ae0ca3040de927e743e26d91621ec43934e07307ba8c54389fff1f846",
+          "exit": 0,
+          "flash": 3058,
+          "log_sha256": "04c88ee07b245be718d24acae9413dfc6cb81b6f5dde54bc0ca530f33a0672ca",
+          "name": "PortableControlSmoke",
+          "selected": true,
+          "static_ram": 23
+        },
+        {
+          "elf_sha256": "fba1964980d6db0de675c49f2d81c18d5982663e3328bfab45b2f6e2d76b03cd",
+          "exit": 0,
+          "flash": 4644,
+          "log_sha256": "6db78ff9c913c5ee04120964899a871ba6e6c00153a9a296c3534774c80eca5f",
+          "name": "PortableV2DoubleSmoke",
+          "selected": true,
+          "static_ram": 20
+        },
+        {
+          "elf_sha256": "0456e2335dbc8f9f9981d2a0934a5423eb468acd9636a01a483d51e5d676bad3",
+          "exit": 0,
+          "flash": 4644,
+          "log_sha256": "c6fce0dd7f86b88110e3b9141b02a59008faaebb7056020d7eba16f4d4cafcaf",
+          "name": "PortableV2FloatSmoke",
+          "selected": true,
+          "static_ram": 20
+        },
+        {
+          "elf_sha256": "03d4074eb91cb78ed9c03f1ea0c474ff93454496efc32fca1ecfd732ad11ef00",
+          "exit": 0,
+          "flash": 10324,
+          "log_sha256": "e3feb1ed7a5a91d3fb5b6ea7e11c4f13260333f4a0a3af95014494e6ee6fd3b4",
+          "name": "ScalarKalmanTinyCovarianceSmoke",
+          "selected": true,
+          "static_ram": 180
+        },
+        {
+          "elf_sha256": "e52d25903be2fe9b2a13be1687284d54b3c7c6a857b02adb56c1b6ac7e3147b9",
+          "exit": 0,
+          "flash": 7556,
+          "log_sha256": "a23af4b6bdb87379d5d642eabb830ac0e6f766852e090ae80d437d396732f7e5",
+          "name": "ScalarSignalEstimation",
+          "selected": true,
+          "static_ram": 114
+        },
+        {
+          "elf_sha256": "3379d2fd71d1668f33d650537a05b0f939dd39637db1138f773dc5c8f9056a4a",
+          "exit": 0,
+          "flash": 1094,
+          "log_sha256": "d620cbe541da15927fce82a6e883ac7995432ef830b31fc96c7b6a6fa13560b0",
+          "name": "TwoTUProfile",
+          "selected": true,
+          "static_ram": 24
+        }
+      ],
+      "fqbn": "arduino:avr:uno",
+      "independent_review_sha256": {
+        "independent_compile_dependency_and_image": "93ea44ce7374308ea5772ccc94c47b60c1d5c93dd31156ec89dab0d9d0ec149c"
+      },
+      "installed_raw_files_verified": 670,
+      "max_program_bytes": 20520,
+      "max_static_RAM_bytes": 285
+    },
+    {
+      "all_17_compile_link_success": true,
+      "core_version": "3.1.0",
+      "exact_receipt_sha256": "5b2b088c8b306c829bf1ce1dd7ca00d48a4dec8b9c3555f99e5b4e90619c0edf",
+      "examples": [
+        {
+          "elf_sha256": "8951e69d01f114c5982dc4ed47044384f95b01c52137f154e392429dd1eae0d9",
+          "exit": 0,
+          "flash": 8248,
+          "log_sha256": "b5bf00c56fb3f8be552ff401b1963550de035a4bce6c6650e141718c4b74ee9b",
+          "name": "BoundedCoreSmoke",
+          "selected": true,
+          "static_ram": 888
+        },
+        {
+          "elf_sha256": "3045dce716fcdf28d9165d50ffc0f62db85b15c6aff594907fc6f839882ea1f0",
+          "exit": 0,
+          "flash": 8700,
+          "log_sha256": "27f315331d40079972a3a9195fd903b040322ae0e66dfc81cbcb76c592eefdea",
+          "name": "FixedCoreLUSmoke",
+          "selected": true,
+          "static_ram": 880
+        },
+        {
+          "elf_sha256": "df14cc401273f88b311bdaa9249997b480fba72fb05287ca6a0d5f28fe7b02dc",
+          "exit": 0,
+          "flash": 9516,
+          "log_sha256": "bf015cff2e5bf3672ad0aeaec98e26291dc915286eefa284680458c3892b9d2d",
+          "name": "FixedFiniteHorizonGramians",
+          "selected": true,
+          "static_ram": 852
+        },
+        {
+          "elf_sha256": "351d2839856ce449a8dc941b956b701346525268ee621c1938103c7a4db7fbb8",
+          "exit": 0,
+          "flash": 12440,
+          "log_sha256": "90d961bbf5abd2b2869021307ee82df36b40f03756fc71dd6158419bcfee3c39",
+          "name": "FixedKrylovRank",
+          "selected": true,
+          "static_ram": 856
+        },
+        {
+          "elf_sha256": "d82160a47544243e45fb241b55e9a8e8e52216b7a9e722f8ff593a94bf0decaf",
+          "exit": 0,
+          "flash": 15368,
+          "log_sha256": "47b9038bda356fd259d8823e189ac7d705752ae4872b2cfa11e1105b5137696e",
+          "name": "FixedLqrStep",
+          "selected": true,
+          "static_ram": 876
+        },
+        {
+          "elf_sha256": "f681003b79ed8385523ad9e2b36a17b7da28175e1a72bffbf3651efc54aab17e",
+          "exit": 0,
+          "flash": 9352,
+          "log_sha256": "8cec3c09da236b02e1c99a07784d906f11f461dc4ae6946ee344f91f74ee468f",
+          "name": "FixedStateSpaceObserver",
+          "selected": true,
+          "static_ram": 1012
+        },
+        {
+          "elf_sha256": "833935a10286452677ea1a44d452098520c57eba490c8c9dad0ebab366ff04d9",
+          "exit": 0,
+          "flash": 16432,
+          "log_sha256": "a9898ed2dbf89c504146f8662a37c7d87bfcde91d64c29e2eb5b23c1ca9cc278",
+          "name": "HeaterPid",
+          "selected": true,
+          "static_ram": 1320
+        },
+        {
+          "elf_sha256": "e3c61433a4d45915e28d2705bfcddc71ac67e034d50fd0483444aac9b95d04d1",
+          "exit": 0,
+          "flash": 15660,
+          "log_sha256": "e5dcf7caa87c8995226f23f8003b8a434d4b81fcad0824c8ffa0f0de43a5f945",
+          "name": "HysteresisTemperature",
+          "selected": true,
+          "static_ram": 1280
+        },
+        {
+          "elf_sha256": "23c1e07b86457db46b9eaa1c00b9358810ea782ba9a75dc39e268fb08c8a03d2",
+          "exit": 0,
+          "flash": 10692,
+          "log_sha256": "253565fe35b242937dfd9f3f377f6b0774607240033f62654f0795d6409ef0b3",
+          "name": "IndependentFixedGramiansSmoke",
+          "selected": true,
+          "static_ram": 988
+        },
+        {
+          "elf_sha256": "0e7d5fb3121c3ed5761c14791ccc7390ca2947ab9a1e20a7fe77dc70d92e5703",
+          "exit": 0,
+          "flash": 16772,
+          "log_sha256": "b9aaa6382856888364536436227dab1c834268f874f8a939291f6a648e5c321e",
+          "name": "IndependentFixedKrylovSmoke",
+          "selected": true,
+          "static_ram": 1036
+        },
+        {
+          "elf_sha256": "bcd2553164d48a747787c8e14f1e3cf8c52478ddeb328124ec87d52f8ccc9936",
+          "exit": 0,
+          "flash": 9724,
+          "log_sha256": "85721efe890b80d63608bfdc6462e6fb27f34d2077552d3075e592c5b0efe468",
+          "name": "IndependentFixedStateSpaceSmoke",
+          "selected": true,
+          "static_ram": 1084
+        },
+        {
+          "elf_sha256": "fe542123449cd8fd42377036c15ef13aaa9eecf2df709083348eba4eebc44e20",
+          "exit": 0,
+          "flash": 8832,
+          "log_sha256": "bc9130e3a6f64907ef6e6d4db210ea2f8eb0497dc61eae1800f4a24d9e59d8ed",
+          "name": "PortableControlSmoke",
+          "selected": true,
+          "static_ram": 864
+        },
+        {
+          "elf_sha256": "9f44d18d621353bc93a6d92584630981c9f295125622e0fa9a91054ef1707497",
+          "exit": 0,
+          "flash": 13488,
+          "log_sha256": "f00a51f05bd01df8473aa38edcd1666ed2f45711d9473e6533cd87c0611299af",
+          "name": "PortableV2DoubleSmoke",
+          "selected": true,
+          "static_ram": 872
+        },
+        {
+          "elf_sha256": "c31491bf28fb0c532bf0168408e7828b8ef029a1b8e6075b54460baad2b1aec2",
+          "exit": 0,
+          "flash": 10684,
+          "log_sha256": "c395b5a311582152226bfdf70df4221862de2a467b151bed24b8b0369c05c349",
+          "name": "PortableV2FloatSmoke",
+          "selected": true,
+          "static_ram": 860
+        },
+        {
+          "elf_sha256": "986d6330504200b7ca9d31541b2cf3d16037e3b929c9f150f306958b5db4bc79",
+          "exit": 0,
+          "flash": 17700,
+          "log_sha256": "fb3bffe73cb9ab82c9e8e7fb3bc76452a212337104b46c6f6e45a80b0ff0f57f",
+          "name": "ScalarKalmanTinyCovarianceSmoke",
+          "selected": true,
+          "static_ram": 864
+        },
+        {
+          "elf_sha256": "5550ce77c1c2834e455952c84008396c23b91534c8be838c6b2965ca17160895",
+          "exit": 0,
+          "flash": 10644,
+          "log_sha256": "2ac1fc18fc5b51f9c9d02dfad3ae5a226602a0d469930d68ade4dd86bbec3068",
+          "name": "ScalarSignalEstimation",
+          "selected": true,
+          "static_ram": 964
+        },
+        {
+          "elf_sha256": "1c9dcf4c4f836e4e19e8e9f007b37b52cb90a1de430d7552bbe185aee45c7bba",
+          "exit": 0,
+          "flash": 7764,
+          "log_sha256": "d1a8d43fe2c24183f1c8f450d2e316ee9617a9aebcb75e825cdc4a0f873d2019",
+          "name": "TwoTUProfile",
+          "selected": true,
+          "static_ram": 864
+        }
+      ],
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "independent_review_sha256": {
+        "independent_dependency": "6f37f780a474e076f51d2ed0800253a0ad0727745a95d435a80ec446b030683d",
+        "independent_native_image": "cb95725b94e76cea49f1b5a2aafc0858aceba9db4b1ec4c5865130821eea3fff"
+      },
+      "installed_raw_files_verified": 670,
+      "max_program_bytes": 17700,
+      "max_static_RAM_bytes": 1320
+    },
+    {
+      "all_17_compile_link_success": true,
+      "core_version": "3.3.12",
+      "exact_receipt_sha256": "587b3e5b18fe03fd6cce7078041d05a96a38d4ad359db401208940879550e272",
+      "examples": [
+        {
+          "elf_sha256": "45b57ee9dc46e7ba18ff03eca231151e3ef1c5f4c194512f629d7473664206bf",
+          "exit": 0,
+          "flash": 261776,
+          "log_sha256": "cae23cfbbbe8f526155ee58dd916a3902a72459b2da69ed82b6c6258d718b1e8",
+          "name": "BoundedCoreSmoke",
+          "selected": true,
+          "static_ram": 22140
+        },
+        {
+          "elf_sha256": "9b6d1e1b9e90aaf967710cceb53dcb67f66926ba58822a04cd73bc66f298737f",
+          "exit": 0,
+          "flash": 261412,
+          "log_sha256": "4827c1b5816963261e96e047393ee9dd87cd62a89e1abd7ccd8d4b406125920e",
+          "name": "FixedCoreLUSmoke",
+          "selected": true,
+          "static_ram": 22132
+        },
+        {
+          "elf_sha256": "09cfc27fa7ad418443cad623520c7b88e05e92844e8d985d9785deb8347314dc",
+          "exit": 0,
+          "flash": 260204,
+          "log_sha256": "0d1f2577e820dfdd712e51f582f35be6ccf28bb8ede07e3d0b5095c3c43b40bf",
+          "name": "FixedFiniteHorizonGramians",
+          "selected": true,
+          "static_ram": 22108
+        },
+        {
+          "elf_sha256": "11925ba443518c41d24a4509ef5dc02196c1d8ad12bb95e467b52a2c91329a2b",
+          "exit": 0,
+          "flash": 264784,
+          "log_sha256": "854ba1c7b9a0ca300dafe29e5d6b75d805b8b8e0ef51da166bb3b581a7de1863",
+          "name": "FixedKrylovRank",
+          "selected": true,
+          "static_ram": 22100
+        },
+        {
+          "elf_sha256": "4583f773e168838bc96d0b86c4c56dce43bad15dd6fe8ee3a3641f25381377d0",
+          "exit": 0,
+          "flash": 277704,
+          "log_sha256": "e05ababc546b6d842468fb3b96351b932fe250fa6f879b563f2dca028451d201",
+          "name": "FixedLqrStep",
+          "selected": true,
+          "static_ram": 22108
+        },
+        {
+          "elf_sha256": "8c97240c9b5e6ff6d43441da308cb0145886c6be11b3036c96c69eaa1571fad4",
+          "exit": 0,
+          "flash": 257404,
+          "log_sha256": "14221018ddb3645525a648c1b985f967a22d0e0746f182b95cfc4cf2bd9ad723",
+          "name": "FixedStateSpaceObserver",
+          "selected": true,
+          "static_ram": 22228
+        },
+        {
+          "elf_sha256": "2c3aa1a19da9e876aaa2c3fa96b56650a164b33ddeb87eb5f226cc8e4165ff75",
+          "exit": 0,
+          "flash": 270744,
+          "log_sha256": "26bb46cd7036d3b585c4a2dd1ac69b1014ebcfab58aca4016754948461b15a1b",
+          "name": "HeaterPid",
+          "selected": true,
+          "static_ram": 22180
+        },
+        {
+          "elf_sha256": "e9a72c19dfbd674f71e2a20340d9e7e316103e7c89e187576248de8693bce165",
+          "exit": 0,
+          "flash": 269996,
+          "log_sha256": "e0ba8d62e6900d1e3877019e7dd7a9cbffd87dfb324941726c06bdc8801c2290",
+          "name": "HysteresisTemperature",
+          "selected": true,
+          "static_ram": 22140
+        },
+        {
+          "elf_sha256": "334b391f3df34a8340e788636d85141a840b71f367ca519c77c82bdec111a37a",
+          "exit": 0,
+          "flash": 260772,
+          "log_sha256": "349b29d10a16ef6cd4a3e72fd38e5404a269fcc48f0fe215fba250d0e897b8fc",
+          "name": "IndependentFixedGramiansSmoke",
+          "selected": true,
+          "static_ram": 22228
+        },
+        {
+          "elf_sha256": "a1b1312f9c06d59a754bd71d5c7da319a0b4350145bfd1e14acd1c2a99d144b5",
+          "exit": 0,
+          "flash": 280088,
+          "log_sha256": "cdf3b17a93a5149c3dbdf3cdad23f9e07c6a729a2d98a27a022a14f2f467c4e0",
+          "name": "IndependentFixedKrylovSmoke",
+          "selected": true,
+          "static_ram": 22284
+        },
+        {
+          "elf_sha256": "135d8c383e8734720ef92f47fdae55297c6966dce5e66eb30bbaa81249f9796c",
+          "exit": 0,
+          "flash": 257668,
+          "log_sha256": "0d15e3ddee708e9ada619ce5be4ce9e3327bcaca02d3c96c03730d997f5796db",
+          "name": "IndependentFixedStateSpaceSmoke",
+          "selected": true,
+          "static_ram": 22308
+        },
+        {
+          "elf_sha256": "e6b0613e035ae27d012fa489c3ea12412621d51e40c13df905e7472698af7d8b",
+          "exit": 0,
+          "flash": 256076,
+          "log_sha256": "759e830d27d4a7849de3c6db41f8f754e07a5acddae8daca5077a636b5f1085a",
+          "name": "PortableControlSmoke",
+          "selected": true,
+          "static_ram": 22124
+        },
+        {
+          "elf_sha256": "11db5d5838ffa2cea2786181016675c08bd3e76a7b90e8598081f4062fb6391d",
+          "exit": 0,
+          "flash": 258888,
+          "log_sha256": "97fc7b9223eb8a73ff10e841b1c57bbab26d17180ca98b1bca6aa2b79ed57d73",
+          "name": "PortableV2DoubleSmoke",
+          "selected": true,
+          "static_ram": 22124
+        },
+        {
+          "elf_sha256": "60e8d00869e9c97ad2fc1039decf21bae73de300bdd45d82c482fab5fd84adaf",
+          "exit": 0,
+          "flash": 257944,
+          "log_sha256": "18c3a81eaee83c1bcd02cd7dec67c41c637d349d1a142910da47958c1b9adede",
+          "name": "PortableV2FloatSmoke",
+          "selected": true,
+          "static_ram": 22108
+        },
+        {
+          "elf_sha256": "8dc9d37aaaee59e101ab0b6c407b52eedb6268b01c569f96d02595b10681ee5a",
+          "exit": 0,
+          "flash": 262836,
+          "log_sha256": "92ee522b784b1753b7aed80babadd5edc83d54ba24ce7f8e6cc7a34eaf1aae78",
+          "name": "ScalarKalmanTinyCovarianceSmoke",
+          "selected": true,
+          "static_ram": 22124
+        },
+        {
+          "elf_sha256": "653ecacf2f925c85a566378fa1baf798c8bed3678f8ca171ec914c0b003e24ee",
+          "exit": 0,
+          "flash": 257860,
+          "log_sha256": "889c34478928e598fdca8734fd24f07ff87900ac4544e30ce117c436224a11d2",
+          "name": "ScalarSignalEstimation",
+          "selected": true,
+          "static_ram": 22220
+        },
+        {
+          "elf_sha256": "637c30fe3ca1777a142e1aeeeae422ea90fa78514cd0b9fe7047a02b3bb6546d",
+          "exit": 0,
+          "flash": 255096,
+          "log_sha256": "9c541acf08b4dfa237634de9f95459dfdffa48fb499da572fac1eeab49a101a6",
+          "name": "TwoTUProfile",
+          "selected": true,
+          "static_ram": 22116
+        }
+      ],
+      "fqbn": "esp32:esp32:esp32",
+      "independent_review_sha256": {
+        "independent_dependency": "bda30f3a5817a5724d7c40f18877d15d9b2cb09166bc03aa60c0240049c89504",
+        "independent_native_image": "fe61231a8c74c85ba5931697cd5261e0317eeec565d0e7704ce43ac7500a1afb"
+      },
+      "installed_raw_files_verified": 670,
+      "max_program_bytes": 280088,
+      "max_static_RAM_bytes": 22308
+    }
+  ],
+  "canonical_library": "ControlLibrary 0.2.0",
+  "known_answer_runtime_and_physical_upload_not_in_matrix": true,
+  "member_manifest_sha256": "4ef5a223ed9e7401382ec9e7d8ac5ae4ec45763c072149d0e7a3874e114f92ac",
+  "normal_stock_compile_no_manual_flags_or_library_override": true,
+  "private_install_and_exact_raw_verification": true,
+  "private_log_paths_not_distributed": true,
+  "raw_evidence_archive_sha256": "52cb0b61411361c697e6bddbadaa05365cd9f11c2fdc047a90aa6d7cf811a99e",
+  "scope": "Actual stock Arduino CLI 1.6.1 Linux compile/link; 51/51 on exact three board/core combinations. Not execution, stack/heap peak, Windows graphical IDE or physical upload proof.",
+  "zip_bytes": 2247298,
+  "zip_sha256": "46ba6b445dfb632b4962e93b90cf023e4c0470f76dd07d4e69bc1f3db38901ca"
+}

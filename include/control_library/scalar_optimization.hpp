@@ -31,9 +31,8 @@ struct ScalarMinimizationResult {
     double minimizer{std::numeric_limits<double>::quiet_NaN()};
     /// Objective at the minimizer, or infinity if none was obtained.
     double objective{std::numeric_limits<double>::infinity()};
-    /// Lower and upper endpoints of the remaining minimizer bracket.
-    double bracket_lower{};
-    double bracket_upper{};
+    double bracket_lower{}; ///< Lower endpoint of the remaining minimizer bracket.
+    double bracket_upper{}; ///< Upper endpoint of the remaining minimizer bracket.
     /// Success, evaluation-budget exhaustion, a nonfinite objective, or
     /// inability to shorten the bracket further in binary64 arithmetic.
     NumericalStatus status{NumericalStatus::numerical_failure};
@@ -42,7 +41,7 @@ struct ScalarMinimizationResult {
     /// Number of bracket updates after the initial samples.
     std::size_t iterations{0};
 
-    /// @brief True only when the requested bracket width was reached.
+    /// @return True only when the requested bracket width was reached.
     bool complete() const noexcept {
         return status == NumericalStatus::success;
     }

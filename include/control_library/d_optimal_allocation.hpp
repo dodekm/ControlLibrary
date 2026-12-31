@@ -51,8 +51,8 @@ struct DOptimalAllocationResult {
     double log_information_gain{std::numeric_limits<double>::quiet_NaN()};
     /// Numerical gradient of the log-determinant objective for each simplex weight.
     Vector scores;
-    /// Numerical score uncertainty envelope endpoints; not formal interval bounds.
-    Vector score_lower_estimates,score_upper_estimates;
+    Vector score_lower_estimates; ///< Computed lower endpoints of the numerical score uncertainty envelope; not formal interval bounds.
+    Vector score_upper_estimates; ///< Computed upper endpoints of the same numerical score uncertainty envelope; not formal interval bounds.
     /// Numerical continuous simplex gap max(g)-sum(w*g), not merely lattice stationarity.
     double numerical_gap{std::numeric_limits<double>::quiet_NaN()};
     /// Conservative estimated upper gap including factor, solve and source-transform
@@ -65,10 +65,12 @@ struct DOptimalAllocationResult {
     double maximum_source_transform_error{std::numeric_limits<double>::quiet_NaN()};
     /// Estimated scaled information-factor uncertainty relative to the prior floor.
     double relative_factor_uncertainty{std::numeric_limits<double>::quiet_NaN()};
-    /// True if the incumbent factor and its numerical gap envelope were resolved.
-    bool verified_incumbent{false},gap_resolved{false};
-    /// Actual accepted exchanges, attempted QR, scored rows and verification passes.
-    std::size_t accepted_exchanges{},factorizations{},score_evaluations{},verification_passes{};
+    bool verified_incumbent{false}; ///< Incumbent factor and feasible allocation passed numerical verification.
+    bool gap_resolved{false}; ///< Incumbent numerical gap uncertainty envelope was resolved.
+    std::size_t accepted_exchanges{}; ///< Actual accepted pairwise simplex exchanges.
+    std::size_t factorizations{}; ///< Actual attempted weighted QR factorizations.
+    std::size_t score_evaluations{}; ///< Actual candidate-score row evaluations.
+    std::size_t verification_passes{}; ///< Actual factor and score numerical verification passes.
     /// Conservative preflight named dense workspace entries.
     std::size_t tracked_workspace_entries{};
     /// Outcome; success requires the verified numerical continuous gap target.

@@ -25,28 +25,42 @@ struct SmoothingSplineQuantity {
 };
 /// @brief Natural spline fit with original knot units and bounded work diagnostics.
 struct NaturalSmoothingSplineResult {
-    Vector knots, fitted_values; ///< Stored knots and actual finite physical fitted values.
-    Vector second_derivatives, second_derivative_fractions; ///< Physical and signed scaled knot curvatures.
+    Vector knots; ///< Stored original physical knot coordinates.
+    Vector fitted_values; ///< Actual finite physical fitted values at the stored knots of a completed fit.
+    Vector second_derivatives; ///< Rounded physical knot curvatures; may lose physical range, see second_derivatives_representable.
+    Vector second_derivative_fractions; ///< Signed normalized fractions of the computed knot curvatures.
     Eigen::VectorXi second_derivative_exponents; ///< Binary exponents of computed knot curvatures.
     bool second_derivatives_representable{false}; ///< Every nonzero scaled curvature materializes finite/nonzero.
     double lambda{}; ///< Direct multiplier of integrated squared curvature.
-    SmoothingSplineQuantity weighted_residual_squared, integrated_curvature_squared, objective; ///< Physical computed diagnostics.
+    SmoothingSplineQuantity weighted_residual_squared; ///< Computed weighted squared sample residual in physical units.
+    SmoothingSplineQuantity integrated_curvature_squared; ///< Computed integrated squared second derivative in physical units.
+    SmoothingSplineQuantity objective; ///< Computed weighted residual plus lambda times integrated squared curvature.
     double relative_consistency_residual{std::numeric_limits<double>::infinity()}; ///< Actual natural continuity check.
     double relative_stationarity_residual{std::numeric_limits<double>::infinity()}; ///< Actual physical stationarity check.
     double min_equilibrated_pivot{std::numeric_limits<double>::quiet_NaN()}; ///< Smallest accepted numerical LDL pivot, NaN without factor.
-    std::size_t factorization_attempts{}, band_rows_completed{}, refinement_attempts{}, exact_terms{}; ///< Actual bounded work.
+    std::size_t factorization_attempts{}; ///< Actual banded numerical factorization attempts.
+    std::size_t band_rows_completed{}; ///< Number of successfully completed banded factor rows.
+    std::size_t refinement_attempts{}; ///< Actual residual-correction attempts.
+    std::size_t exact_terms{}; ///< Exact signed product visits, including inspected zero terms.
     std::size_t planned_workspace_entries{}; ///< Conservative bound on named simultaneous slots, not measured allocations.
     NumericalStatus status{NumericalStatus::numerical_failure}; ///< Success requires verified represented knot values and scaled curvature.
     std::string message; ///< Reason for an incomplete fit.
-    bool complete() const noexcept {return status==NumericalStatus::success;} ///< Whether scaled natural curve resolved.
+    /// @return True when the represented knot values and scaled natural curve are resolved and verified.
+    bool complete() const noexcept {return status==NumericalStatus::success;}
     /// @brief Evaluate inside the closed knot interval; exact stored value at knots.
+    /// @param coordinate Finite physical query within the closed stored knot interval.
+    /// @return Computed physical fitted value at this coordinate.
     /// @throws std::domain_error If fit incomplete; std::out_of_range outside knots;
     /// std::invalid_argument for a nonfinite query; std::runtime_error for unresolved cancellation;
     /// std::overflow_error for physical range loss.
     double evaluate(double coordinate) const;
     /// @brief Evaluate first derivative in original coordinate units; same errors as evaluate().
+    /// @param coordinate Finite physical query within the closed stored knot interval.
+    /// @return Computed first derivative of the fitted curve in original coordinate units.
     double derivative(double coordinate) const;
     /// @brief Evaluate second derivative in original coordinate units; same errors as evaluate().
+    /// @param coordinate Finite physical query within the closed stored knot interval.
+    /// @return Computed second derivative of the fitted curve in original coordinate units.
     double second_derivative(double coordinate) const;
 };
 /// @brief Fit a scalar weighted natural cubic smoothing spline.

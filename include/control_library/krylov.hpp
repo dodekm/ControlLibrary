@@ -80,7 +80,12 @@ struct ConjugateGradientResult {
 /// @brief Solve \f$Ax=b\f$ for a fixed real symmetric positive-definite operator.
 /// @details Success requires
 /// \f$\|b-Ax\|_2\le\max(\varepsilon_{\mathrm{abs}},\varepsilon_{\mathrm{rel}}\|b\|_2)\f$ with the
-/// residual explicitly recomputed.
+/// residual explicitly recomputed. The residual components and stopping norms
+/// are floating-point quantities. A displayed positive absolute-bound tie is
+/// rejected if an exact sum of represented residual squares proves an excess
+/// and an exact RHS L1 upper bound proves the relative tolerance cannot
+/// permit it. Other cases retain the numerical norm comparison; this is
+/// not an interval-certified exact-real residual or solution-error bound.
 /// @param apply_operator Callback that applies A to a vector.
 /// @param right_hand_side Finite, nonempty vector b.
 /// @param options Work budget, tolerances, initial guess, and optional inverse preconditioner.

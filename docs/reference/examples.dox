@@ -88,9 +88,18 @@
 /** @example paired_extremum_seeking_consumer.cpp
  *  @brief Bounded paired experimental finite-difference minimization with exact represented probe and move constraints.
  */
+/** @example gaussian_chance_constraint_consumer.cpp
+ *  @brief Exact represented one-sided scalar Gaussian mean tightening from supplied variance and standardized quantile.
+ */
 /** @example polynomial_endpoint_filter_consumer.cpp
  *  @brief Causal uniform-window polynomial endpoint estimates with represented value and derivative rounding.
  */
 /** @example hampel_filter_consumer.cpp
  *  @brief Causal raw-history median/MAD replacement with exact represented threshold comparisons.
+ */
+/** @example overlapping_allan_variance_consumer.cpp
+ *  @brief Overlapping finite-record Allan variance and independently rounded deviation at three averaging factors.
+ */
+/** @example scalar_interval_state_estimator_consumer.cpp
+ *  @brief Scalar affine process interval estimation with exact local intersection and outward enclosure.
  */

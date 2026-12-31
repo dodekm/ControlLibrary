@@ -1,0 +1,156 @@
+{
+  "actual_compile_link_successes": 51,
+  "actual_compile_receipt_sha256": {
+    "esp32": "587b3e5b18fe03fd6cce7078041d05a96a38d4ad359db401208940879550e272",
+    "stm32": "5b2b088c8b306c829bf1ce1dd7ca00d48a4dec8b9c3555f99e5b4e90619c0edf",
+    "uno": "7f0b3cb11a58cba010e46b60182d61e4e90f4d0a0b91f43af035d056483e285d"
+  },
+  "actual_selected_table_cells": 60,
+  "actual_standalone": {
+    "all_pages_visually_reviewed": true,
+    "build_receipt_sha256": "bdbff7691716bc6a60a7439a5ddc4877491a2ca6decef0801428afe76eb915ce",
+    "final_QA_sha256": "a130fb6173453e786518f2d47d842c02e7819b0bdfeb4b05933f6707a3134c16",
+    "independent_build_readback_sha256": "e2c925321c59f9dd8d52e460cdce227e2353f11396ff514b0134fda633f72e80",
+    "independent_render_readback_sha256": "6f10bd2c259ba6501b4e5b417c95d8c4cc934de9e47d9192c2833d2efe02cc95",
+    "manual_visual_receipt_sha256": "b43548d738d88acfa6e9c0dab51498c7ed90ef637a10da4147e0131f7cd41e94",
+    "pages": 6,
+    "pdf_bytes": 211166,
+    "pdf_sha256": "d0be109655db9a059b7391f44987509ad5b76443240b258c0f8b712ed2513a9c",
+    "render_receipt_sha256": "53788768d7b9dcd2967f1ed79ca5cf91722f332d21693c5d1ec7e3a5ca73327f",
+    "scope": "Historical exact standalone PDF final acceptance; PDF, raster pages, build logs and caches are deliberately absent from source package. Fresh reproduction and unified master require separate verification.",
+    "source_inputs": {
+      "chapters/arduino-embedded-profile/body.tex": "3d921ba6e381166bd50fbe05ae8c0864dfbc272b124f11a310d0f973f8f61b74",
+      "chapters/arduino-embedded-profile/refs.bib": "076614447eb77eedd9ac40b6dc84acbb3c5a34935b9b5f38ad0e47dd7d977fbc",
+      "chapters/arduino-embedded-profile/standalone.tex": "8e5da08d76012c407c21185e9a57b9986a16096bf493c50f46c214ae7e6dc89b",
+      "shared/macros.tex": "1fb4a3c9a906ae556d99d013814327fef142c5150b3bf7fd579cac2bee66d795",
+      "shared/preamble.tex": "712b62f3e201d01f8ad02691e7c4be6b790e5cf1c27538ca409733e5e9374c3e"
+    },
+    "status": "STRUCTURAL_AND_EXACT_PAGE_VISUAL_QA_PASS",
+    "underfull_warning_count_reported": 1,
+    "visual_dpi": 150,
+    "visual_renderer": "PyMuPDF-1.28.2"
+  },
+  "compile_evidence_archive_sha256": "52cb0b61411361c697e6bddbadaa05365cd9f11c2fdc047a90aa6d7cf811a99e",
+  "exact_arduino_020_package_sha256": "46ba6b445dfb632b4962e93b90cf023e4c0470f76dd07d4e69bc1f3db38901ca",
+  "historical_evidence_registry_V8_independent_readback_sha256": "7268bd6452286cfbc575aabbc1d8c3c49370e88eed88b3b687ce4348437852f5",
+  "historical_evidence_registry_V8_sha256": "f6920cba8d803257f98b4c298be4e01b52189cae2e57bf9538d61aef976027a0",
+  "historical_source_verification_sha256": "673551780adc9c33d6b41e04c68ea635ad66c849429570c683b285ed03ebb055",
+  "module_id": "arduino.embedded_profile",
+  "native_scope": "Exact delivered Arduino 0.2.0 package stock compile/link matrix of 17 examples on each of Uno AVR 1.8.8, Nucleo F446RE STM32 3.1.0, ESP32 Dev Module 3.3.12. No firmware upload, physical execution, observed stack/heap or full desktop availability guarantee.",
+  "recipe_capacity_not_runtime_memory": {
+    "esp32": {
+      "boards_txt_sha256": "31c820f215889dfb1da31fc437c59f6a5684f483de84f867942f9bcbf4828f37",
+      "scope": "local installed same-version stock board recipe, not actual cloud runtime free memory",
+      "upload_maximum_data_size": 327680,
+      "upload_maximum_size": 1310720,
+      "version_path": "esp32/hardware/esp32/3.3.12"
+    },
+    "stm32": {
+      "boards_txt_sha256": "bc047902ffabc2776a74571fcb34d48a079dcd2f63ab090372a6ee8dda12a7a6",
+      "scope": "local installed same-version stock board recipe, not actual cloud runtime free memory",
+      "upload_maximum_data_size": 131072,
+      "upload_maximum_size": 524288,
+      "version_path": "STMicroelectronics/hardware/stm32/3.1.0"
+    },
+    "uno": {
+      "boards_txt_sha256": "e49283dc7a276291e24e91d04b883ea4e884ea2375ed80ede0d69cbf25d40a5d",
+      "scope": "local installed same-version stock board recipe, not actual cloud runtime free memory",
+      "upload_maximum_data_size": 2048,
+      "upload_maximum_size": 32256,
+      "version_path": "arduino/hardware/avr/1.8.8"
+    }
+  },
+  "selected_flash_static_ram_table_values": {
+    "Bounded Core": [
+      4008,
+      48,
+      8248,
+      888,
+      261776,
+      22140
+    ],
+    "Fixed Core/LU": [
+      4334,
+      40,
+      8700,
+      880,
+      261412,
+      22132
+    ],
+    "Fixed Gramians": [
+      5766,
+      15,
+      9516,
+      852,
+      260204,
+      22108
+    ],
+    "Fixed Krylov rank": [
+      7002,
+      16,
+      12440,
+      856,
+      264784,
+      22100
+    ],
+    "Fixed LQR step": [
+      20520,
+      30,
+      15368,
+      876,
+      277704,
+      22108
+    ],
+    "Fixed observer": [
+      4782,
+      133,
+      9352,
+      1012,
+      257404,
+      22228
+    ],
+    "Maximum (17)": [
+      20520,
+      285,
+      17700,
+      1320,
+      280088,
+      22308
+    ],
+    "Minimum (17)": [
+      1094,
+      15,
+      7764,
+      852,
+      255096,
+      22100
+    ],
+    "Portable control": [
+      3058,
+      23,
+      8832,
+      864,
+      256076,
+      22124
+    ],
+    "Scalar estimation": [
+      7556,
+      114,
+      10644,
+      964,
+      257860,
+      22220
+    ]
+  },
+  "slug": "arduino-embedded-profile",
+  "source_only_distribution": true,
+  "table_column_order": [
+    "Uno Flash",
+    "Uno static RAM",
+    "F446RE Flash",
+    "F446RE static RAM",
+    "ESP32 Flash",
+    "ESP32 static RAM"
+  ],
+  "unified_master_actual_PDF_verified": false
+}

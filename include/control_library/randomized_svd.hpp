@@ -42,9 +42,12 @@ struct RandomizedSVDOptions {
 /// @brief Approximate thin singular factors and a posteriori diagnostics.
 /// @ingroup cl_identification
 struct RandomizedSVDResult {
-    /// Left/right retained orthonormal columns and nonnegative scaled spectrum:
+    /// Left retained orthonormal columns in original matrix orientation.
     /// A approximated by 2^data_exponent * left * diag(scaled_singular_values) * right^T.
-    Matrix left,right;
+    Matrix left;
+    /// Right retained orthonormal columns in original matrix orientation.
+    Matrix right;
+    /// Nonnegative retained singular values of the scaled approximation.
     Vector scaled_singular_values;
     /// Physical singular values, empty if any computed positive magnitude
     /// cannot survive finite binary64 conversion. An out-of-range magnitude
@@ -53,35 +56,37 @@ struct RandomizedSVDResult {
     int data_exponent{}; ///< Common exact binary scale of the represented input.
     bool singular_values_available{}; ///< Whether physical values are populated.
     bool verified_approximation{}; ///< Original-data numerical checks completed.
-    /// Requested rank, actual sketch width and numerical sketch/compressed
-    /// ranks, and number of columns returned.
-    Eigen::Index requested_order{},sketch_width{},sketch_rank{},compressed_rank{},retained_order{};
+    Eigen::Index requested_order{}; ///< Requested approximation rank.
+    Eigen::Index sketch_width{}; ///< Actual initial sketch width after capping oversampling.
+    Eigen::Index sketch_rank{}; ///< Numerical rank of the last resolved sample range.
+    Eigen::Index compressed_rank{}; ///< Numerical rank of the compressed singular spectrum.
+    Eigen::Index retained_order{}; ///< Number of retained singular factors returned.
     /// Actual numerical rank cutoff used for this matrix shape.
     double effective_relative_rank_tolerance{};
-    /// Frobenius norms of scaled input and directly computed residual.
-    double scaled_input_norm{},scaled_residual_norm{std::numeric_limits<double>::infinity()};
-    /// Direct relative Frobenius residual and conservative computed upper
-    /// estimate including a floating arithmetic envelope. The absolute
-    /// Frobenius upper estimate also bounds spectral residual in exact
-    /// arithmetic; neither is a formal interval-arithmetic certificate.
+    double scaled_input_norm{}; ///< Frobenius norm of the scaled input matrix.
+    double scaled_residual_norm{std::numeric_limits<double>::infinity()}; ///< Directly computed Frobenius residual in scaled input units.
+    /// Directly computed relative Frobenius residual of the approximation.
     double relative_frobenius_error{std::numeric_limits<double>::infinity()};
+    /// Conservative computed relative Frobenius upper estimate including a floating arithmetic envelope; not a formal interval certificate.
     double relative_frobenius_error_upper{std::numeric_limits<double>::infinity()};
+    /// Computed absolute Frobenius upper estimate in scaled input units. The corresponding exact Frobenius norm bounds spectral residual;
+    /// the computed estimate is not a formal interval certificate.
     double scaled_frobenius_error_upper{std::numeric_limits<double>::infinity()};
-    /// Fraction of normalized input squared energy in the retained spectrum
-    /// and direct residual/spectrum energy consistency defect.
-    double retained_energy_fraction{},energy_consistency_error{std::numeric_limits<double>::infinity()};
-    /// Frobenius left and right basis orthogonality defects.
+    double retained_energy_fraction{}; ///< Fraction of normalized input squared energy in the retained spectrum.
+    double energy_consistency_error{std::numeric_limits<double>::infinity()}; ///< Direct residual/spectrum energy consistency defect.
+    /// Frobenius orthogonality defect of the original-orientation left basis.
     double left_orthogonality_error{std::numeric_limits<double>::infinity()};
+    /// Frobenius orthogonality defect of the original-orientation right basis.
     double right_orthogonality_error{std::numeric_limits<double>::infinity()};
-    /// Actual relative forward and adjoint singular relation residuals.
-    /// The side not constrained by compression is descriptive, not required
-    /// to be a small exact singular-vector residual.
+    /// Actual relative forward singular relation residual. If not constrained by compression, this is descriptive, not a small-residual guarantee.
     double forward_relation_error{std::numeric_limits<double>::infinity()};
+    /// Actual relative adjoint singular relation residual. If not constrained by compression, this is descriptive, not a small-residual guarantee.
     double adjoint_relation_error{std::numeric_limits<double>::infinity()};
     bool transposed_working_matrix{}; ///< Whether the longer side was used for the sample basis.
     std::size_t matrix_passes{}; ///< Actual full-matrix pass budget consumption.
-    /// Actual orthonormalization and compressed SVD attempts and completed power pairs.
-    std::size_t qr_factorizations{},compressed_svd_factorizations{},completed_power_iterations{};
+    std::size_t qr_factorizations{}; ///< Actual attempted QR orthonormalizations.
+    std::size_t compressed_svd_factorizations{}; ///< Actual attempted compressed SVD factorizations.
+    std::size_t completed_power_iterations{}; ///< Number of completed orthonormalized power pairs.
     std::size_t exact_residual_entries{}; ///< Ambiguous original product reductions.
     std::size_t tracked_workspace_entries{}; ///< Checked dense entry count.
     NumericalStatus status{NumericalStatus::numerical_failure}; ///< Termination status.

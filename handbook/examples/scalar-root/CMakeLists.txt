@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(ControlLibraryHandbookScalarRoot LANGUAGES CXX)
+find_package(ControlLibrary 0.2.0 EXACT CONFIG REQUIRED)
+add_executable(handbook_scalar_root example.cpp)
+target_compile_features(handbook_scalar_root PRIVATE cxx_std_17)
+target_link_libraries(handbook_scalar_root PRIVATE ControlLibrary::ControlLibrary)

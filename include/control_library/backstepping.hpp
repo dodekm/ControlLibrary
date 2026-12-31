@@ -16,27 +16,37 @@ namespace control_library {
 /// derivatives must be analytic/correct partials with respect to x1;
 /// no time-varying f1,g1, unmodeled actuator dynamics or missing terms.
 struct StrictFeedbackCascadeEvaluation {
-    double f1{0.},g1{1.}; ///< First-stage drift and signed virtual-input coefficient.
-    double df1_dx1{0.},dg1_dx1{0.}; ///< Correct state derivatives of f1,g1.
-    double f2{0.},g2{1.}; ///< Second-stage drift and signed input coefficient.
+    double f1{0.}; ///< First-stage drift evaluated at x1.
+    double g1{1.}; ///< First-stage signed virtual-input coefficient evaluated at x1.
+    double df1_dx1{0.}; ///< Correct state derivative of f1 with respect to x1.
+    double dg1_dx1{0.}; ///< Correct state derivative of g1 with respect to x1.
+    double f2{0.}; ///< Second-stage drift evaluated at the actual state.
+    double g2{1.}; ///< Second-stage signed input coefficient evaluated at the actual state.
 };
 
 /// C2 reference r(t) and its first two time derivatives at the evaluation instant.
 struct BacksteppingReference {
-    double value{0.},rate{0.},acceleration{0.};
+    double value{0.}; ///< Desired first state at the evaluation instant.
+    double rate{0.}; ///< First time derivative of the reference.
+    double acceleration{0.}; ///< Second time derivative of the reference.
 };
 
+/// @brief Positive nominal error damping rates and local numerical acceptance limits.
 struct BacksteppingOptions {
-    double first_gain{1.},second_gain{1.}; ///< Strictly positive error damping rates.
-    /// Nonnegative lower bounds, in the corresponding physical gain units.
-    /// Independently require both actual gains nonzero; equality to a
-    /// positive supplied bound is accepted.
-    double minimum_abs_virtual_gain{0.},minimum_abs_input_gain{0.};
+    double first_gain{1.}; ///< Strictly positive first-error damping rate.
+    double second_gain{1.}; ///< Strictly positive second-error damping rate.
+    /// Nonnegative lower bound in physical virtual-input gain units.
+    /// Actual gain must also be nonzero; equality to a positive bound is accepted.
+    double minimum_abs_virtual_gain{0.};
+    /// Nonnegative lower bound in physical input gain units.
+    /// Actual gain must also be nonzero; equality to a positive bound is accepted.
+    double minimum_abs_input_gain{0.};
     /// Maximum relative, local contributor residual; finite in [0,1).
     /// Also used for the independent net Lyapunov derivative balance.
     double relative_residual_tolerance{1e-8};
 };
 
+/// @brief Represented intermediate values and independently checked local nominal residuals.
 struct BacksteppingDiagnostics {
     double first_error{std::numeric_limits<double>::quiet_NaN()}; ///< z1=x1-r.
     double virtual_control{std::numeric_limits<double>::quiet_NaN()}; ///< alpha.
@@ -46,12 +56,12 @@ struct BacksteppingDiagnostics {
     double second_state_rate{std::numeric_limits<double>::quiet_NaN()}; ///< Evaluated nominal x2dot.
     double first_error_rate{std::numeric_limits<double>::quiet_NaN()}; ///< Evaluated z1dot.
     double second_error_rate{std::numeric_limits<double>::quiet_NaN()}; ///< Evaluated z2dot.
-    double virtual_gain_residual{std::numeric_limits<double>::infinity()};
-    double virtual_rate_residual{std::numeric_limits<double>::infinity()};
-    double control_gain_residual{std::numeric_limits<double>::infinity()};
-    double first_error_residual{std::numeric_limits<double>::infinity()};
-    double second_error_residual{std::numeric_limits<double>::infinity()};
-    double lyapunov_decay_residual{std::numeric_limits<double>::infinity()};
+    double virtual_gain_residual{std::numeric_limits<double>::infinity()}; ///< Relative residual of the virtual-control equation.
+    double virtual_rate_residual{std::numeric_limits<double>::infinity()}; ///< Relative residual of the virtual-control rate equation.
+    double control_gain_residual{std::numeric_limits<double>::infinity()}; ///< Relative residual of the nominal control equation.
+    double first_error_residual{std::numeric_limits<double>::infinity()}; ///< Relative residual of the represented first-error rate balance.
+    double second_error_residual{std::numeric_limits<double>::infinity()}; ///< Relative residual of the represented second-error rate balance.
+    double lyapunov_decay_residual{std::numeric_limits<double>::infinity()}; ///< Relative net decay residual from the rounded represented error rates.
     std::optional<double> lyapunov_value; ///< Rounded 0.5*(z1^2+z2^2), absent if nonfinite.
     std::optional<double> lyapunov_derivative; ///< Rounded evaluated z1*z1dot+z2*z2dot.
     std::optional<int> lyapunov_derivative_sign; ///< Sign of exact products of the rounded error rates.
@@ -63,11 +73,13 @@ struct BacksteppingDiagnostics {
     std::optional<int> original_component_lyapunov_derivative_sign;
 };
 
+/// @brief Numerical result of one nominal continuous evaluation; not a trajectory or stability certificate.
 struct BacksteppingResult {
     std::optional<double> control; ///< Accepted finite nominal continuous action, absent on failure.
-    BacksteppingDiagnostics diagnostics;
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    BacksteppingDiagnostics diagnostics; ///< Intermediate represented values and local residual diagnostics.
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical acceptance status.
+    std::string message; ///< Diagnostic explanation of status.
+    /// @return True only when the represented nominal evaluation passes the numerical checks.
     bool complete() const noexcept { return status==NumericalStatus::success; }
 };
 
@@ -87,6 +99,12 @@ struct BacksteppingResult {
 /// Unsupported nearest/gradual IEC 559 arithmetic or unresolved finite
 /// physical quantities return failure. Other invalid input domains throw
 /// std::invalid_argument. Always check complete() before applying the action.
+/// @param options Positive error damping rates and numerical acceptance limits.
+/// @param x1 Finite first physical state at the evaluation instant.
+/// @param x2 Finite second physical state at the evaluation instant.
+/// @param reference Finite C2 reference value and its first two time derivatives.
+/// @param plant Finite nominal plant terms and consistent correct first-stage partial derivatives at the actual state.
+/// @return Accepted finite nominal action or explicit numerical failure with local diagnostics.
 BacksteppingResult backstepping_strict_feedback(const BacksteppingOptions& options,
     double x1,double x2,const BacksteppingReference& reference,
     const StrictFeedbackCascadeEvaluation& plant);

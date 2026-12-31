@@ -25,6 +25,7 @@ with the header for the task at hand, or include
 | Request bounded scalar experimental probes and consume caller-measured finite costs | @ref control_library::PairedExtremumSeeker |
 | Design a stable-pole-zero fixed-DC-gain lead/lag response at one supplied complex target | @ref control_library::design_fixed_dc_gain_compensator |
 | Analyze loop sensitivity and robustness margins | @ref control_library::analyze_frequency_robustness |
+| Check a supplied scalar Gaussian upper chance margin and find the greatest admissible finite represented mean | @ref control_library::gaussian_upper_chance_feasible, @ref control_library::gaussian_upper_chance_mean_bound |
 | Estimate states from measurements, online or after an experiment | @ref cl_estimation |
 | Estimate parameters, check excitation, or recover frequency response data | @ref cl_identification |
 | Intersect scalar affine hard-bounded observations with a finite prior | @ref control_library::ScalarSetMembershipEstimator |
@@ -32,11 +33,19 @@ with the header for the task at hand, or include
 | Fit a numerical scalar AR predictor from supplied covariance lags | @ref control_library::fit_yule_walker |
 | Fit a causal scalar degree-one or degree-two polynomial at the newest uniform sample and read its slope | @ref control_library::SampledPolynomialEndpointFilter |
 | Apply a causal scalar trailing-window median/MAD outlier heuristic with exact represented threshold comparisons | @ref control_library::SampledHampelFilter |
+| Evaluate overlapping Allan variance and deviation of uniformly spaced scalar sample values | @ref control_library::overlapping_allan_variance |
+| Propagate a scalar bounded-error affine state with exact local interval intersection and finite outward enclosure | @ref control_library::ScalarIntervalStateEstimator |
 | Fit a model or solve a constrained numerical problem | @ref cl_optimization |
+| Solve a scalar equation inside a safeguarded sign-changing bracket | @ref control_library::solve_scalar_root_bracketed |
 | Model a serial robot, solve inverse kinematics, or model an actuator | @ref cl_robotics |
 
 Each module links to public headers. Use the header page to find the declarations,
 then open the type or function for its dimensions, assumptions, and diagnostics.
+The English modular handbook source provides four independently checked
+standalone chapter records, with mathematical derivations, public API examples
+and verification provenance, in the source distribution under
+`handbook/README.md`. LaTeX generation is separate from this HTML reference;
+standalone PDFs and the handbook source are not binary-install artifacts.
 
 ## Design and test a controller
 
@@ -95,6 +104,7 @@ state feedback, and sampled loop sensitivity.
 | Fixed DC gain lead and lag designs for two supplied normalized complex responses | @ref fixed_gain_compensator_consumer.cpp "Fixed DC gain compensator" |
 | Bounded phase-memory repetitive compensation | @ref repetitive_compensator_consumer.cpp "Repetitive compensator" |
 | Bounded paired experimental finite-difference extremum seeking | @ref paired_extremum_seeking_consumer.cpp "Paired extremum seeking" |
+| One-sided scalar Gaussian chance margin and greatest admissible represented mean | @ref gaussian_chance_constraint_consumer.cpp "Gaussian chance constraint" |
 | Batch and recursive least squares | @ref identification.cpp "Dynamical parameter estimation" |
 | Calibration with uncertainty in both measured predictor and response | @ref total_least_squares.cpp "Total least squares" |
 | Weighted sequential square-root information calibration | @ref square_root_recursive_least_squares.cpp "Square-root RLS" |
@@ -103,6 +113,8 @@ state feedback, and sampled loop sensitivity.
 | Covariance-sequence Yule-Walker AR identification | @ref yule_walker_consumer.cpp "Yule-Walker" |
 | Causal sampled polynomial endpoint value and derivative | @ref polynomial_endpoint_filter_consumer.cpp "Polynomial endpoint filter" |
 | Causal trailing-window scalar median/MAD outlier replacement | @ref hampel_filter_consumer.cpp "Hampel filter" |
+| Overlapping Allan variance/deviation at several averaging factors | @ref overlapping_allan_variance_consumer.cpp "Overlapping Allan variance" |
+| Scalar affine process interval estimation under hard error bounds | @ref scalar_interval_state_estimator_consumer.cpp "Scalar interval state estimator" |
 | Bootstrap particle filtering and systematic resampling | @ref particle_filter.cpp "Particle filter" |
 | Serial-chain pose tracking | @ref inverse_kinematics.cpp "Inverse kinematics" |
 | Finite-window reachability and observability | @ref finite_horizon_gramians.cpp "Finite-horizon Gramians" |

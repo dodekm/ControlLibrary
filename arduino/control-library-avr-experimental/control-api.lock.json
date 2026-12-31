@@ -1,0 +1,204 @@
+{
+  "all_overlay_files": {
+    "README.md": "72eab9f60258cc11113101377e462f179a1ce0990151dcad64b462778d8fb3a7",
+    "docs/arduino-eigen-fixed-gramians.md": "a09c0a9679da1da5a7a6f607f8c2c7ede4472b912a8a36137325c8cb34148cd0",
+    "docs/arduino-eigen-fixed-krylov-rank.md": "8dcfa1b1c10dc279ec033ff4e0cdd0b2869fb0f1125928ee4d40e6b5992e9464",
+    "docs/arduino-eigen-fixed-lqr-step.md": "c5634d247c33ce92b9697226b1fcef8997d72ab08bc52b01dfb11410fb69f088",
+    "docs/arduino-eigen-fixed-state-space.md": "c6a993795f61ffcb53117ae441a23a01dbf0f56896cfc41981c1dca863b23434",
+    "docs/embedded-foundation.md": "bfb7dfe01a91d6a6fc1d0c187f2e41b2d2b18dea2537e2f5f2c6320a5460ab6f",
+    "docs/embedded-portable-v2.md": "d1807b5535569f677c25560f4cc7e036168f31b9a1b81e4a94c2eb95760f3fec",
+    "examples/FixedFiniteHorizonGramians/FixedFiniteHorizonGramians.ino": "15542b8d586ead544e94939492b55af07618e89a4b7cd7e4f2b80471f9c40135",
+    "examples/FixedKrylovRank/FixedKrylovRank.ino": "55620f393ec9d697a637769ab2ad8487baba5143d48846aac2bc866df942feb8",
+    "examples/FixedLqrStep/FixedLqrStep.ino": "6d013d892936e88e5e0965cab739d3d27b5213c9b44371280e4b0c5b2f38f653",
+    "examples/FixedStateSpaceObserver/FixedStateSpaceObserver.ino": "e4c6a1e42b94721c737b0277296a317dda52ede1afb7ec7624d90c855598389c",
+    "examples/HeaterPid/HeaterPid.ino": "9001142b9e005a03d5067d27d2098ae0f6df5dc4099fb1928fbdb6b198df2ff3",
+    "examples/HysteresisTemperature/HysteresisTemperature.ino": "ed53abe1a5f9d072d706e2452ac0a99fa841bfcb9d266eb4f3de26818f013e5f",
+    "examples/IndependentFixedGramiansSmoke/IndependentFixedGramiansSmoke.ino": "681f15ec0518606710c6582fa25a000fb9be027e36f2b6574cd680c54afd6be8",
+    "examples/IndependentFixedKrylovSmoke/IndependentFixedKrylovSmoke.ino": "82026e6646ecd0407585b267568c519c57b519b23b1362cc43ec43e44c01f58d",
+    "examples/IndependentFixedStateSpaceSmoke/IndependentFixedStateSpaceSmoke.ino": "095fa848e2152872b3f6cee979f53243fb7c2c3d234d095e649cae7cf4d2abc0",
+    "examples/PortableControlSmoke/PortableControlSmoke.ino": "e46bb5ff95d202c8bc100795964e978107bea60a367a7ff5eab1ea50346c3bd4",
+    "examples/PortableV2DoubleSmoke/PortableV2DoubleSmoke.ino": "6fce9d89fe5b8068a84554ed3c52c641c8003babac2c7851619813d004db3996",
+    "examples/PortableV2FloatSmoke/PortableV2FloatSmoke.ino": "177db3aa9f9c4e6de910aa4a4fae660bc8e92a95e8baf5481b25f16e5624f96a",
+    "examples/ScalarKalmanTinyCovarianceSmoke/ScalarKalmanTinyCovarianceSmoke.ino": "bd23d47a20c1b1b3ff1e3f49e51b109fdd2b436aa4cea566fe572d1fb0d83e64",
+    "examples/ScalarSignalEstimation/ScalarSignalEstimation.ino": "7104e660bb96519478fdcaff1dd7b9df93ffbc22a606a4456d4c81ae6bbd15b4",
+    "library.properties": "6afa932973bc56e71fb37c79e82fb860c2e4099a6ea82560829e9e178a95474d",
+    "src/ControlLibrary.h": "46dc3767859644e3d879d258b3218d2460b0a7cec7e62a4c0e44d6c0d769257d",
+    "src/ControlLibraryEigen.h": "7d95fc64107b450aca41a0d3c1b3b484f26e4c2d560f62b16ecbe510afdaf491",
+    "src/ControlLibraryEmbedded.h": "d4c48f3dc5ff03ce03c40fa9d181e3b5bc7e9771b3611ec9ab1ac16180afa068",
+    "src/control_library/arduino/fixed_finite_horizon_gramians.hpp": "d9e7c82c93d17202eddfd6c80ef64ad100229435578de71933b6e6ce651ef4f2",
+    "src/control_library/arduino/fixed_krylov_rank.hpp": "59d6d4a3cea950dff2e8543a52afe045f3a8ee48eed2f3bd2bab091d307fec40",
+    "src/control_library/arduino/fixed_lqr_step.hpp": "7b7b90f22d3b5525a7af9d0688d12ba09204fd7a6c72e608ceddf02a1a5d1235",
+    "src/control_library/arduino/fixed_state_space.hpp": "3ff86c0c431ce9466aa9f31bab3074b230f519cdec8c2022c2a0c52ccd1986eb",
+    "src/control_library/embedded.hpp": "f15287bd9536dbe7feea96a9903a286b387d78d8c89d84aedd1ba3070ac6cbdd",
+    "src/control_library/embedded/blocks.hpp": "685dbd0a8b048d90f8b3a2f8117d2c5d2044b7c515d821c613ea960da15fc7e8",
+    "src/control_library/embedded/controllers.hpp": "2b60faa57abeb52e430df0ae77f67bdd9ee2da62ac6587454cf88d9794200186",
+    "src/control_library/embedded/core.hpp": "e54f131fcce6c650c4268477d14264a18d2fdc0c48d169414d3760a07634eb0a",
+    "src/control_library/embedded/estimators.hpp": "448f3f411bb8b222fa8d3e7873db70a29fbff015660cfbc2620d426855227767",
+    "src/control_library/embedded/filters.hpp": "d6bfdc5561e1cbb0a675f97f01061fa7b3c212588ebb851c6f168144b459900e"
+  },
+  "canonical_overlay_files": {
+    "docs/arduino-eigen-fixed-gramians.md": {
+      "canonical_source_sha256": "a09c0a9679da1da5a7a6f607f8c2c7ede4472b912a8a36137325c8cb34148cd0",
+      "origin_label": "Arduino-Eigen-FixedGramians-source-prototype/docs/arduino-eigen-fixed-gramians.md",
+      "sha256": "a09c0a9679da1da5a7a6f607f8c2c7ede4472b912a8a36137325c8cb34148cd0"
+    },
+    "docs/arduino-eigen-fixed-krylov-rank.md": {
+      "canonical_source_sha256": "8dcfa1b1c10dc279ec033ff4e0cdd0b2869fb0f1125928ee4d40e6b5992e9464",
+      "origin_label": "Arduino-Eigen-FixedKrylovRank-source-prototype/docs/arduino-eigen-fixed-krylov-rank.md",
+      "sha256": "8dcfa1b1c10dc279ec033ff4e0cdd0b2869fb0f1125928ee4d40e6b5992e9464"
+    },
+    "docs/arduino-eigen-fixed-lqr-step.md": {
+      "canonical_source_sha256": "c5634d247c33ce92b9697226b1fcef8997d72ab08bc52b01dfb11410fb69f088",
+      "origin_label": "Arduino-Eigen-FixedLqrStep-source-prototype/docs/arduino-eigen-fixed-lqr-step.md",
+      "sha256": "c5634d247c33ce92b9697226b1fcef8997d72ab08bc52b01dfb11410fb69f088"
+    },
+    "docs/arduino-eigen-fixed-state-space.md": {
+      "canonical_source_sha256": "c6a993795f61ffcb53117ae441a23a01dbf0f56896cfc41981c1dca863b23434",
+      "origin_label": "Arduino-Eigen-FixedStateSpace-source-prototype/docs/arduino-eigen-fixed-state-space.md",
+      "sha256": "c6a993795f61ffcb53117ae441a23a01dbf0f56896cfc41981c1dca863b23434"
+    },
+    "docs/embedded-foundation.md": {
+      "canonical_source_sha256": "bfb7dfe01a91d6a6fc1d0c187f2e41b2d2b18dea2537e2f5f2c6320a5460ab6f",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/docs/embedded-foundation.md",
+      "sha256": "bfb7dfe01a91d6a6fc1d0c187f2e41b2d2b18dea2537e2f5f2c6320a5460ab6f"
+    },
+    "docs/embedded-portable-v2.md": {
+      "canonical_source_sha256": "d1807b5535569f677c25560f4cc7e036168f31b9a1b81e4a94c2eb95760f3fec",
+      "origin_label": "Embedded-ScalarKalman-tiny-covariance-source-proposal/proposed/docs/embedded-portable-v2.md",
+      "sha256": "d1807b5535569f677c25560f4cc7e036168f31b9a1b81e4a94c2eb95760f3fec"
+    },
+    "examples/FixedFiniteHorizonGramians/FixedFiniteHorizonGramians.ino": {
+      "canonical_source_sha256": "dfef2746f6c40ca0bf971ad0aa3f467e5073896008abc65011864194afb1b985",
+      "origin_label": "Arduino-Eigen-FixedGramians-source-prototype/examples/arduino/FixedFiniteHorizonGramians/FixedFiniteHorizonGramians.ino",
+      "sha256": "15542b8d586ead544e94939492b55af07618e89a4b7cd7e4f2b80471f9c40135"
+    },
+    "examples/FixedKrylovRank/FixedKrylovRank.ino": {
+      "canonical_source_sha256": "531f405e6490a1cb1e2176b6ac82b93042e6cbf763c56e5e20dfeec7cb586b9d",
+      "origin_label": "Arduino-Eigen-FixedKrylovRank-source-prototype/examples/arduino/FixedKrylovRank/FixedKrylovRank.ino",
+      "sha256": "55620f393ec9d697a637769ab2ad8487baba5143d48846aac2bc866df942feb8"
+    },
+    "examples/FixedLqrStep/FixedLqrStep.ino": {
+      "canonical_source_sha256": "934c0aff7653eaaf69f3ca133af12dc05cb7c60f44bb7f081ad1ce1573d2b098",
+      "origin_label": "Arduino-Eigen-FixedLqrStep-source-prototype/examples/arduino/FixedLqrStep/FixedLqrStep.ino",
+      "sha256": "6d013d892936e88e5e0965cab739d3d27b5213c9b44371280e4b0c5b2f38f653"
+    },
+    "examples/FixedStateSpaceObserver/FixedStateSpaceObserver.ino": {
+      "canonical_source_sha256": "8d51c4b7fc4562a9d2e09cb873f274a866b086d8ea2d4157d189c743da1a4495",
+      "origin_label": "Arduino-Eigen-FixedStateSpace-source-prototype/examples/arduino/FixedStateSpaceObserver/FixedStateSpaceObserver.ino",
+      "sha256": "e4c6a1e42b94721c737b0277296a317dda52ede1afb7ec7624d90c855598389c"
+    },
+    "examples/HeaterPid/HeaterPid.ino": {
+      "canonical_source_sha256": "2ba0b675184812751201ba8429142dbe085b47becaa9503166cf9b2554fd30ee",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/examples/arduino/HeaterPid/HeaterPid.ino",
+      "sha256": "9001142b9e005a03d5067d27d2098ae0f6df5dc4099fb1928fbdb6b198df2ff3"
+    },
+    "examples/HysteresisTemperature/HysteresisTemperature.ino": {
+      "canonical_source_sha256": "8d66b7040b47eb9e0f8aaa38898a9ca50f46a03d4eff2ad7f819dd4d99916d77",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/examples/arduino/HysteresisTemperature/HysteresisTemperature.ino",
+      "sha256": "ed53abe1a5f9d072d706e2452ac0a99fa841bfcb9d266eb4f3de26818f013e5f"
+    },
+    "examples/IndependentFixedGramiansSmoke/IndependentFixedGramiansSmoke.ino": {
+      "canonical_source_sha256": "ed712392ac09a5d29c5a1974601ada08abbf36d4fea819b71cbfff1caec508ee",
+      "origin_label": "Arduino-embedded-portable-independent-verification/fixed-gramians-arduino-smoke/IndependentFixedGramiansSmoke/IndependentFixedGramiansSmoke.ino",
+      "sha256": "681f15ec0518606710c6582fa25a000fb9be027e36f2b6574cd680c54afd6be8"
+    },
+    "examples/IndependentFixedKrylovSmoke/IndependentFixedKrylovSmoke.ino": {
+      "canonical_source_sha256": "f9e09d52d0eedf5c2d3a399c7984e7aba7b70c37140d85e2da30d54b738877b7",
+      "origin_label": "Arduino-embedded-portable-independent-verification/fixed-krylov-arduino-smoke/IndependentFixedKrylovSmoke/IndependentFixedKrylovSmoke.ino",
+      "sha256": "82026e6646ecd0407585b267568c519c57b519b23b1362cc43ec43e44c01f58d"
+    },
+    "examples/IndependentFixedStateSpaceSmoke/IndependentFixedStateSpaceSmoke.ino": {
+      "canonical_source_sha256": "017a441f5eca9a09b55b788414a60bfae14d7886024d982208f447e42952d892",
+      "origin_label": "Arduino-embedded-portable-independent-verification/fixed-state-arduino-smoke/IndependentFixedStateSpaceSmoke/IndependentFixedStateSpaceSmoke.ino",
+      "sha256": "095fa848e2152872b3f6cee979f53243fb7c2c3d234d095e649cae7cf4d2abc0"
+    },
+    "examples/PortableControlSmoke/PortableControlSmoke.ino": {
+      "canonical_source_sha256": "a22cd0ec415276cd4d3ac393c1375092b83c9b9124766f2af147e22a0f443e99",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/template-v3/ControlLibraryEmbedded/examples/PortableControlSmoke/PortableControlSmoke.ino",
+      "sha256": "e46bb5ff95d202c8bc100795964e978107bea60a367a7ff5eab1ea50346c3bd4"
+    },
+    "examples/PortableV2DoubleSmoke/PortableV2DoubleSmoke.ino": {
+      "canonical_source_sha256": "15dd5cd0ccb0e48a3de45cb9e3d58633f92414846a74f74546fbcbcd74ff0af7",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/template-v3/ControlLibraryEmbedded/examples/PortableV2DoubleSmoke/PortableV2DoubleSmoke.ino",
+      "sha256": "6fce9d89fe5b8068a84554ed3c52c641c8003babac2c7851619813d004db3996"
+    },
+    "examples/PortableV2FloatSmoke/PortableV2FloatSmoke.ino": {
+      "canonical_source_sha256": "50d957869b41d2e4c628b66556ea9e1d76c9dcc6190b18992b0c5aa46b603ecc",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/template-v3/ControlLibraryEmbedded/examples/PortableV2FloatSmoke/PortableV2FloatSmoke.ino",
+      "sha256": "177db3aa9f9c4e6de910aa4a4fae660bc8e92a95e8baf5481b25f16e5624f96a"
+    },
+    "examples/ScalarKalmanTinyCovarianceSmoke/ScalarKalmanTinyCovarianceSmoke.ino": {
+      "canonical_source_sha256": "d24d0963e3397c35212943098c7d1cfb70d54a4c9e5215c0a82018503970f0da",
+      "origin_label": "Embedded-ScalarKalman-tiny-covariance-source-proposal/proposed/tests/test_embedded_portable_v2.cpp",
+      "sha256": "bd23d47a20c1b1b3ff1e3f49e51b109fdd2b436aa4cea566fe572d1fb0d83e64"
+    },
+    "examples/ScalarSignalEstimation/ScalarSignalEstimation.ino": {
+      "canonical_source_sha256": "884633291eafc079d01385d03bde9e6ebd73041967d5b84d81405e8fdbde3954",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/examples/arduino/ScalarSignalEstimation/ScalarSignalEstimation.ino",
+      "sha256": "7104e660bb96519478fdcaff1dd7b9df93ffbc22a606a4456d4c81ae6bbd15b4"
+    },
+    "src/control_library/arduino/fixed_finite_horizon_gramians.hpp": {
+      "canonical_source_sha256": "d9e7c82c93d17202eddfd6c80ef64ad100229435578de71933b6e6ce651ef4f2",
+      "origin_label": "Arduino-Eigen-FixedGramians-source-prototype/include/control_library/arduino/fixed_finite_horizon_gramians.hpp",
+      "sha256": "d9e7c82c93d17202eddfd6c80ef64ad100229435578de71933b6e6ce651ef4f2"
+    },
+    "src/control_library/arduino/fixed_krylov_rank.hpp": {
+      "canonical_source_sha256": "59d6d4a3cea950dff2e8543a52afe045f3a8ee48eed2f3bd2bab091d307fec40",
+      "origin_label": "Arduino-Eigen-FixedKrylovRank-source-prototype/include/control_library/arduino/fixed_krylov_rank.hpp",
+      "sha256": "59d6d4a3cea950dff2e8543a52afe045f3a8ee48eed2f3bd2bab091d307fec40"
+    },
+    "src/control_library/arduino/fixed_lqr_step.hpp": {
+      "canonical_source_sha256": "7b7b90f22d3b5525a7af9d0688d12ba09204fd7a6c72e608ceddf02a1a5d1235",
+      "origin_label": "Arduino-Eigen-FixedLqrStep-source-prototype/include/control_library/arduino/fixed_lqr_step.hpp",
+      "sha256": "7b7b90f22d3b5525a7af9d0688d12ba09204fd7a6c72e608ceddf02a1a5d1235"
+    },
+    "src/control_library/arduino/fixed_state_space.hpp": {
+      "canonical_source_sha256": "3ff86c0c431ce9466aa9f31bab3074b230f519cdec8c2022c2a0c52ccd1986eb",
+      "origin_label": "Arduino-Eigen-FixedStateSpace-source-prototype/include/control_library/arduino/fixed_state_space.hpp",
+      "sha256": "3ff86c0c431ce9466aa9f31bab3074b230f519cdec8c2022c2a0c52ccd1986eb"
+    },
+    "src/control_library/embedded.hpp": {
+      "canonical_source_sha256": "f15287bd9536dbe7feea96a9903a286b387d78d8c89d84aedd1ba3070ac6cbdd",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/include/control_library/embedded.hpp",
+      "sha256": "f15287bd9536dbe7feea96a9903a286b387d78d8c89d84aedd1ba3070ac6cbdd"
+    },
+    "src/control_library/embedded/blocks.hpp": {
+      "canonical_source_sha256": "685dbd0a8b048d90f8b3a2f8117d2c5d2044b7c515d821c613ea960da15fc7e8",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/include/control_library/embedded/blocks.hpp",
+      "sha256": "685dbd0a8b048d90f8b3a2f8117d2c5d2044b7c515d821c613ea960da15fc7e8"
+    },
+    "src/control_library/embedded/controllers.hpp": {
+      "canonical_source_sha256": "2b60faa57abeb52e430df0ae77f67bdd9ee2da62ac6587454cf88d9794200186",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/include/control_library/embedded/controllers.hpp",
+      "sha256": "2b60faa57abeb52e430df0ae77f67bdd9ee2da62ac6587454cf88d9794200186"
+    },
+    "src/control_library/embedded/core.hpp": {
+      "canonical_source_sha256": "e54f131fcce6c650c4268477d14264a18d2fdc0c48d169414d3760a07634eb0a",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/include/control_library/embedded/core.hpp",
+      "sha256": "e54f131fcce6c650c4268477d14264a18d2fdc0c48d169414d3760a07634eb0a"
+    },
+    "src/control_library/embedded/estimators.hpp": {
+      "canonical_source_sha256": "448f3f411bb8b222fa8d3e7873db70a29fbff015660cfbc2620d426855227767",
+      "origin_label": "Embedded-ScalarKalman-tiny-covariance-source-proposal/proposed/include/control_library/embedded/estimators.hpp",
+      "sha256": "448f3f411bb8b222fa8d3e7873db70a29fbff015660cfbc2620d426855227767"
+    },
+    "src/control_library/embedded/filters.hpp": {
+      "canonical_source_sha256": "d6bfdc5561e1cbb0a675f97f01061fa7b3c212588ebb851c6f168144b459900e",
+      "origin_label": "Arduino-ControlLibrary-embedded-packaging-prototype/foundation-v2-package-source/include/control_library/embedded/filters.hpp",
+      "sha256": "d6bfdc5561e1cbb0a675f97f01061fa7b3c212588ebb851c6f168144b459900e"
+    }
+  },
+  "kalman_candidate_manifest_sha256": "c9a9851fda98fd6f5e1a5819693bc2c09309b5f5397ffa8b68b9284eec9e59b0",
+  "kalman_candidate_native_required_before_delivery": true,
+  "kalman_candidate_source_proof_sha256": "3411bbd6fa4aba8499f035a4526b11a2b1cbd4a4e4e0cd85b14b2c0b414f2c3a",
+  "one_zip_no_other_dependency": true,
+  "primary_header": "ControlLibrary.h",
+  "provider_default_BoundedCoreSmoke_receipt": "e1e084b715318307303afc24194c517e106de9e7f7fc8f8a34eb48ea72651ea2",
+  "provider_default_FixedCoreLU_MMD_scope_supplement": "6f74ec150ccf1e6d288649eca4873e2cb28169ff12574f1f5222be26ba4dee64",
+  "provider_default_ProfileConflictNegative_receipt": "aa32c0e0d4983d60b6972b84f2041f384057da5b9a94b8e36170a419283caff8",
+  "provider_default_TwoTUProfile_receipt": "7b7774edb25004c8328a1490177a57056fea976831002a3181cf8a34733d78cf",
+  "provider_source_proof_sha256": "5eea73313e69de9c632fdfe8bbe24c1658cf0ba7535322162136839e001858fa",
+  "provider_zip_sha256": "43686912462618e594a24f753a4b41a2587e2584816e1c680fc610603a2b4598",
+  "root": "ControlLibraryAVRExperimental",
+  "status": "PRIVATE_SOURCE_ONLY_ONE_ZIP_CONTROL_API_OVERLAY_NOT_NATIVE_PROOF"
+}

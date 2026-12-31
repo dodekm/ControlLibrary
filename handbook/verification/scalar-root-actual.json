@@ -1,0 +1,74 @@
+{
+  "actual_PDF_generated_or_visual_checked": false,
+  "actual_callback_records": 14,
+  "actual_figure_generated_by_this_review": false,
+  "actual_native_readback_artifact_count": 29,
+  "actual_native_receipt_sha256": "fbe353065b02adee0e80ae829b1c12bc3769df88ce77ab065b9d3e9e6db0fb6d",
+  "actual_terminal_cases": [
+    {
+      "bracketed": "1",
+      "case": "affine",
+      "estimate": "1.25",
+      "evaluations": "3",
+      "iterations": "1",
+      "lower": "1.25",
+      "residual": "0",
+      "status": "success",
+      "upper": "1.25"
+    },
+    {
+      "bracketed": "1",
+      "case": "cosine",
+      "estimate": "0.73908513321516067",
+      "evaluations": "7",
+      "iterations": "5",
+      "lower": "0.73908513321516067",
+      "residual": "0",
+      "status": "success",
+      "upper": "0.73908513321516067"
+    },
+    {
+      "bracketed": "0",
+      "case": "same_sign",
+      "estimate": "-2",
+      "evaluations": "2",
+      "iterations": "0",
+      "lower": "-2",
+      "residual": "3",
+      "status": "infeasible",
+      "upper": "2"
+    },
+    {
+      "bracketed": "1",
+      "case": "adjacent",
+      "estimate": "1",
+      "evaluations": "2",
+      "iterations": "0",
+      "lower": "1",
+      "residual": "-1.1102230246251565e-16",
+      "status": "tolerance_not_met",
+      "upper": "1.0000000000000002"
+    }
+  ],
+  "actual_terminal_sha256": "e5704258e08349943a78b981d0a35b442e3cbd0deb0c5b9711a0aabfc29c21a6",
+  "actual_trace_sha256": "59231c0a760d5f7885856301f08a98682737fc1a57a9e0e2de0cf725215957e4",
+  "artifact_readback_sha256": "df667c3559e031bb585c3b26d20747ddfe9d5fb07ee1e0afaffa2d98287c9c07",
+  "callback_zero_not_real_zero": true,
+  "compiled_fresh_example_linked_certified_strict_owner": true,
+  "current_source_manifest_LF_sha256": "ca48dd11ab0623935d167deeb52bdeb3e51fdd6141796c4956af7eb2a1a32942",
+  "current_source_manifest_raw_sha256": "67446cc309d8aa24bf766fe4e1031c5505799c882231d71e542e4aee0ec9d323",
+  "full_CTest": false,
+  "full_installed_package_execution": false,
+  "full_library_build": false,
+  "math_method": "fresh exact 32-term alternating-series residual enclosure and 125 rational bisections on [0,1]",
+  "mathematical_estimate_minus_true_root_interval_approx": [
+    "3.063e-17",
+    "3.065e-17"
+  ],
+  "mathematical_true_residual_interval_approx": [
+    "-5.128e-17",
+    "-5.127e-17"
+  ],
+  "revision_scope": "current 868 relevant paths exact, historical certified strict owner and fresh example TU",
+  "status": "ACTUAL_FOCUSED_SCALAR_ROOT_NATIVE_EXECUTION_AND_EXACT_READBACK_NO_PDF_CLAIM"
+}

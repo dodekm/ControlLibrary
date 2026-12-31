@@ -7,3 +7,17 @@
 *.user
 *.suo
 *.vcxproj.user
+
+# Local handbook compilation products (keep source and nested vector assets).
+/handbook/build/
+/handbook/_build/
+/handbook-output/
+/handbook/*.aux
+/handbook/*.bbl
+/handbook/*.blg
+/handbook/*.fls
+/handbook/*.log
+/handbook/*.out
+/handbook/*.toc
+/handbook/*.synctex.gz
+/handbook/*.pdf

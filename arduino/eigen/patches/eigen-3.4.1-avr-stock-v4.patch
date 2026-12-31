@@ -1,0 +1,227 @@
+diff --git a/Eigen/Core b/Eigen/Core
+--- a/Eigen/Core
++++ b/Eigen/Core
+@@ -88,7 +88,9 @@
+   #include <iosfwd>
+ #endif
+ #include <cstring>
++#if !defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
+ #include <string>
++#endif
+ #include <limits>
+ #include <climits> // for CHAR_BIT
+ // for min/max:
+diff --git a/Eigen/src/Core/MathFunctions.h b/Eigen/src/Core/MathFunctions.h
+--- a/Eigen/src/Core/MathFunctions.h
++++ b/Eigen/src/Core/MathFunctions.h
+@@ -1596,7 +1596,7 @@
+ inline int log2(int x)
+ {
+   eigen_assert(x>=0);
+-  unsigned int v(x);
++  numext::uint32_t v(x); // preserve 32-bit de Bruijn arithmetic on 16-bit-int targets
+   static const int table[32] = { 0, 9, 1, 10, 13, 21, 2, 29, 11, 14, 16, 18, 22, 25, 3, 30, 8, 12, 20, 28, 15, 17, 24, 7, 19, 27, 23, 6, 26, 5, 4, 31 };
+   v |= v >> 1;
+   v |= v >> 2;
+diff --git a/Eigen/src/Core/NumTraits.h b/Eigen/src/Core/NumTraits.h
+--- a/Eigen/src/Core/NumTraits.h
++++ b/Eigen/src/Core/NumTraits.h
+@@ -319,6 +319,7 @@
+   static inline int digits10() { return NumTraits<Scalar>::digits10(); }
+ };
+ 
++#if !defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
+ template<> struct NumTraits<std::string>
+   : GenericNumTraits<std::string>
+ {
+@@ -340,6 +341,7 @@
+   static inline std::string infinity();
+   static inline std::string quiet_NaN();
+ };
++#endif
+ 
+ // Empty specialization for void to allow template specialization based on NumTraits<T>::Real with T==void and SFINAE.
+ template<> struct NumTraits<void> {};
+diff --git a/Eigen/src/Core/arch/Default/Half.h b/Eigen/src/Core/arch/Default/Half.h
+--- a/Eigen/src/Core/arch/Default/Half.h
++++ b/Eigen/src/Core/arch/Default/Half.h
+@@ -520,7 +520,7 @@
+ }
+ 
+ union float32_bits {
+-  unsigned int u;
++  numext::uint32_t u;
+   float f;
+ };
+ 
+@@ -548,14 +548,14 @@
+ #else
+   float32_bits f; f.f = ff;
+ 
+-  const float32_bits f32infty = { 255 << 23 };
+-  const float32_bits f16max = { (127 + 16) << 23 };
+-  const float32_bits denorm_magic = { ((127 - 15) + (23 - 10) + 1) << 23 };
+-  unsigned int sign_mask = 0x80000000u;
++  const float32_bits f32infty = { numext::uint32_t(255) << 23 };
++  const float32_bits f16max = { numext::uint32_t(127 + 16) << 23 };
++  const float32_bits denorm_magic = { numext::uint32_t((127 - 15) + (23 - 10) + 1) << 23 };
++  numext::uint32_t sign_mask = 0x80000000u;
+   __half_raw o;
+   o.x = static_cast<numext::uint16_t>(0x0u);
+ 
+-  unsigned int sign = f.u & sign_mask;
++  numext::uint32_t sign = f.u & sign_mask;
+   f.u ^= sign;
+ 
+   // NOTE all the integer compares in this function can be safely
+@@ -566,7 +566,7 @@
+   if (f.u >= f16max.u) {  // result is Inf or NaN (all exponent bits set)
+     o.x = (f.u > f32infty.u) ? 0x7e00 : 0x7c00; // NaN->qNaN and Inf->Inf
+   } else {  // (De)normalized number or zero
+-    if (f.u < (113 << 23)) {  // resulting FP16 is subnormal or zero
++    if (f.u < (numext::uint32_t(113) << 23)) {  // resulting FP16 is subnormal or zero
+       // use a magic value to align our 10 mantissa bits at the bottom of
+       // the float. as long as FP addition is round-to-nearest-even this
+       // just works.
+@@ -575,7 +575,7 @@
+       // and one integer subtract of the bias later, we have our final float!
+       o.x = static_cast<numext::uint16_t>(f.u - denorm_magic.u);
+     } else {
+-      unsigned int mant_odd = (f.u >> 13) & 1; // resulting mantissa is odd
++      numext::uint32_t mant_odd = (f.u >> 13) & 1; // resulting mantissa is odd
+ 
+       // update exponent, rounding bias part 1
+       // Equivalent to `f.u += ((unsigned int)(15 - 127) << 23) + 0xfff`, but
+@@ -607,23 +607,23 @@
+ #elif defined(EIGEN_HAS_ARM64_FP16_SCALAR_ARITHMETIC)
+   return static_cast<float>(h.x);
+ #else
+-  const float32_bits magic = { 113 << 23 };
+-  const unsigned int shifted_exp = 0x7c00 << 13; // exponent mask after shift
++  const float32_bits magic = { numext::uint32_t(113) << 23 };
++  const numext::uint32_t shifted_exp = numext::uint32_t(0x7c00) << 13; // exponent mask after shift
+   float32_bits o;
+ 
+-  o.u = (h.x & 0x7fff) << 13;             // exponent/mantissa bits
+-  unsigned int exp = shifted_exp & o.u;   // just the exponent
+-  o.u += (127 - 15) << 23;                // exponent adjust
++  o.u = (numext::uint32_t(h.x) & 0x7fffu) << 13;             // exponent/mantissa bits
++  numext::uint32_t exp = shifted_exp & o.u;   // just the exponent
++  o.u += numext::uint32_t(127 - 15) << 23;                // exponent adjust
+ 
+   // handle exponent special cases
+   if (exp == shifted_exp) {     // Inf/NaN?
+-    o.u += (128 - 16) << 23;    // extra exp adjust
++    o.u += numext::uint32_t(128 - 16) << 23;    // extra exp adjust
+   } else if (exp == 0) {        // Zero/Denormal?
+-    o.u += 1 << 23;             // extra exp adjust
++    o.u += numext::uint32_t(1) << 23;             // extra exp adjust
+     o.f -= magic.f;             // renormalize
+   }
+ 
+-  o.u |= (h.x & 0x8000) << 16;    // sign bit
++  o.u |= (numext::uint32_t(h.x) & 0x8000u) << 16;    // sign bit
+   return o.f;
+ #endif
+ }
+diff --git a/Eigen/src/Core/util/Constants.h b/Eigen/src/Core/util/Constants.h
+--- a/Eigen/src/Core/util/Constants.h
++++ b/Eigen/src/Core/util/Constants.h
+@@ -24,11 +24,20 @@
+ /** This value means that a signed quantity (e.g., a signed index) is not known at compile-time, and that instead its value
+   * has to be specified at runtime.
+   */
++#if defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
++// AVR int is 16 bits; reserve distinct, representable symbolic sentinels.
++const int DynamicIndex = INT_MAX;
++#else
+ const int DynamicIndex = 0xffffff;
++#endif
+ 
+ /** This value means that the increment to go from one value to another in a sequence is not constant for each step.
+   */
++#if defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
++const int UndefinedIncr = INT_MAX-1;
++#else
+ const int UndefinedIncr = 0xfffffe;
++#endif
+ 
+ /** This value means +Infinity; it is currently used only as the p parameter to MatrixBase::lpNorm<int>().
+   * The value Infinity there means the L-infinity norm.
+@@ -525,6 +534,19 @@
+ struct ArrayXpr {};
+ 
+ // An evaluator must define its shape. By default, it can be one of the following:
++#if defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
++// No string-valued/debug-stream support in the limited AVR profile.
++struct DenseShape             { static const char* debugName() { return "DenseShape"; } };
++struct SolverShape            { static const char* debugName() { return "SolverShape"; } };
++struct HomogeneousShape       { static const char* debugName() { return "HomogeneousShape"; } };
++struct DiagonalShape          { static const char* debugName() { return "DiagonalShape"; } };
++struct BandShape              { static const char* debugName() { return "BandShape"; } };
++struct TriangularShape        { static const char* debugName() { return "TriangularShape"; } };
++struct SelfAdjointShape       { static const char* debugName() { return "SelfAdjointShape"; } };
++struct PermutationShape       { static const char* debugName() { return "PermutationShape"; } };
++struct TranspositionsShape    { static const char* debugName() { return "TranspositionsShape"; } };
++struct SparseShape            { static const char* debugName() { return "SparseShape"; } };
++#else
+ struct DenseShape             { static std::string debugName() { return "DenseShape"; } };
+ struct SolverShape            { static std::string debugName() { return "SolverShape"; } };
+ struct HomogeneousShape       { static std::string debugName() { return "HomogeneousShape"; } };
+@@ -535,6 +557,7 @@
+ struct PermutationShape       { static std::string debugName() { return "PermutationShape"; } };
+ struct TranspositionsShape    { static std::string debugName() { return "TranspositionsShape"; } };
+ struct SparseShape            { static std::string debugName() { return "SparseShape"; } };
++#endif
+ 
+ namespace internal {
+ 
+diff --git a/Eigen/src/Core/util/Memory.h b/Eigen/src/Core/util/Memory.h
+--- a/Eigen/src/Core/util/Memory.h
++++ b/Eigen/src/Core/util/Memory.h
+@@ -66,7 +66,10 @@
+ EIGEN_DEVICE_FUNC
+ inline void throw_std_bad_alloc()
+ {
+-  #ifdef EIGEN_EXCEPTIONS
++  #if defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
++    // AVR core operator new may return null without exceptions; fail closed.
++    ::abort();
++  #elif defined(EIGEN_EXCEPTIONS)
+     throw std::bad_alloc();
+   #else
+     std::size_t huge = static_cast<std::size_t>(-1);
+@@ -147,7 +150,11 @@
+ #ifdef EIGEN_NO_MALLOC
+ EIGEN_DEVICE_FUNC inline void check_that_malloc_is_allowed()
+ {
++#if defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
++  ::abort(); // fixed-profile policy cannot become a no-op in a release assert mode
++#else
+   eigen_assert(false && "heap allocation is forbidden (EIGEN_NO_MALLOC is defined)");
++#endif
+ }
+ #elif defined EIGEN_RUNTIME_NO_MALLOC
+ EIGEN_DEVICE_FUNC inline bool is_malloc_allowed_impl(bool update, bool new_value = false)
+diff --git a/Eigen/src/Core/util/XprHelper.h b/Eigen/src/Core/util/XprHelper.h
+--- a/Eigen/src/Core/util/XprHelper.h
++++ b/Eigen/src/Core/util/XprHelper.h
+@@ -464,9 +464,18 @@
+                                                   //      for all evaluator creating a temporary. This flag is then propagated by the parent evaluators.
+                                                   //      Another solution could be to count the number of temps?
+     NAsInteger = n == Dynamic ? HugeCost : n,
++#if defined(CONTROLLIBRARY_EIGEN_AVR_COMPAT_ACTIVE)
++    // These are compile-time expression-cost estimates, not Index/size values.
++    // Widen before every product/add and preserve the original comparison;
++    // n<=32766 (or HugeCost), costs<=HugeCost^2 fit signed 64-bit.
++    CostEval   = (static_cast<long long>(NAsInteger)+1) * ScalarReadCost + CoeffReadCost,
++    CostNoEval = static_cast<long long>(NAsInteger) * CoeffReadCost,
++    Evaluate = (int(evaluator<T>::Flags) & EvalBeforeNestingBit) || (static_cast<long long>(CostEval) < static_cast<long long>(CostNoEval))
++#else
+     CostEval   = (NAsInteger+1) * ScalarReadCost + CoeffReadCost,
+     CostNoEval = NAsInteger * CoeffReadCost,
+     Evaluate = (int(evaluator<T>::Flags) & EvalBeforeNestingBit) || (int(CostEval) < int(CostNoEval))
++#endif
+   };
+ 
+   typedef typename conditional<Evaluate, PlainObject, typename ref_selector<T>::type>::type type;

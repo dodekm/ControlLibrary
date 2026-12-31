@@ -45,10 +45,11 @@ struct LinearGaussianNoiseEmResult {
     std::size_t exact_likelihood_covariance_replays{}; ///< Exceptional original signed-product innovation covariance entries.
     std::size_t exact_covariance_moment_replays{}; ///< Exceptional original signed-product moment reductions.
     std::size_t workspace_entries{}; ///< Conservative estimate of tracked workspace, compared with cap before allocating history.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical completion status of the EM calculation.
+    std::string message; ///< Diagnostic explanation of status or incomplete work.
     std::optional<std::size_t> failed_node; ///< Failed zero-based forecast/observation node, when available.
     std::optional<std::size_t> failed_interval; ///< Failed zero-based smoothing/process-moment interval, when available.
+    /// @return True only when the last verified covariance pair satisfies the numerical EM completion criterion.
     bool complete() const noexcept { return verified_estimate && status==NumericalStatus::success; }
 };
 
@@ -73,6 +74,16 @@ struct LinearGaussianNoiseEmResult {
 /// and posterior moments; loss of numerical range, unresolved covariance checks or
 /// decreasing computed likelihood preserve the last verified estimate. Success is
 /// a numerical EM fixed-point criterion, not a global maximum or identifiable model.
+/// @param model Known fixed discrete linear state-space model.
+/// @param inputs Finite m-by-N input record, or empty for an autonomous model.
+/// @param measurements p-by-N measurement record; only values at observed nodes must be finite.
+/// @param observed_mask Whole-node observation mask; empty means all nodes observed.
+/// @param prior_state Finite prior state mean at node zero.
+/// @param prior_covariance Prior state covariance at node zero, with the documented covariance requirements.
+/// @param initial_process_covariance Initial discrete process covariance Q.
+/// @param initial_measurement_covariance Initial measurement covariance R.
+/// @param options Which blocks to estimate, variance floors, numerical tolerances and work caps.
+/// @return Last verified covariance pair or incomplete diagnostic, with actual attempted work.
 /// @throws std::invalid_argument For invalid data, covariance, mask, floor or options.
 /// @throws std::length_error If checked tracked-workspace or counter bounds are exceeded.
 LinearGaussianNoiseEmResult fit_linear_gaussian_noise_em(

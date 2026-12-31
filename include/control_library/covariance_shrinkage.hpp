@@ -50,14 +50,15 @@ struct CovarianceShrinkageOptions {
 
 /// @brief Empirical and shrunk covariance in physical/scaled coordinates, with range flags.
 struct CovarianceShrinkageResult {
-    /// Number of observation rows and degrees of freedom used.
-    Eigen::Index observations{},degrees_of_freedom{};
+    Eigen::Index observations{}; ///< Number of supplied observation rows.
+    Eigen::Index degrees_of_freedom{}; ///< Covariance degrees of freedom: N for known mean, otherwise N-1.
     /// True if the supplied known mean was used.
     bool mean_known{};
     /// Rounded physical mean vector.
     Vector mean;
-    /// Signed binary fractions/exponents retaining the computed mean range.
+    /// Signed binary fractions retaining the computed mean range.
     Vector mean_fractions;
+    /// Binary exponents corresponding to the signed mean_fractions.
     Eigen::VectorXi mean_exponents;
     /// True if computed nonzero mean entries remained nonzero in physical binary64.
     bool mean_representable{};

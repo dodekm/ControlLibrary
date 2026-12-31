@@ -1,0 +1,16 @@
+% Stable shared preamble. Explicitly load shared/macros.tex in each wrapper.
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=27mm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{xcolor,graphicx,listings}
+\usepackage[hidelinks]{hyperref}
+\definecolor{clink}{RGB}{25,70,100}
+\definecolor{clshade}{RGB}{246,248,250}
+\lstset{basicstyle=\ttfamily\small,keywordstyle=\color{clink},commentstyle=\color{gray},
+ backgroundcolor=\color{clshade},breaklines=true,showstringspaces=false,
+ columns=fullflexible,keepspaces=true,frame=single,rulecolor=\color{gray!35}}
+\setcounter{tocdepth}{2}
+\setlength{\emergencystretch}{2em}

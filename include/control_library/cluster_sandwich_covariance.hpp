@@ -37,15 +37,22 @@ struct ClusterSandwichResult {
     bool disjoint_support{false}; ///< Used structural disjoint-column route.
     double effective_relative_rank_tolerance{0.}; ///< Actual rank cutoff; dense route uses a numerical floor.
     double degrees_of_freedom_factor{1.}; ///< Requested correction factor (CR0=1).
-    std::size_t observations{0}, groups{0}; ///< Number of supplied rows and distinct labels.
-    std::vector<std::size_t> group_labels, group_sizes; ///< Labels and sizes in first-appearance order.
-    std::size_t qr_factorizations{0}, svd_factorizations{0}; ///< Actual attempted dense factors.
-    std::size_t groups_completed{0}, completed_covariance_pairs{0}; ///< Fully resolved group scores and triangle pairs.
-    std::size_t guarded_gram_pairs{0}, exact_gram_pairs{0}; ///< Completed ordinary/exact (including structural zero) Gram pairs.
-    std::size_t exact_products{0}, peak_expansion_components{0}; ///< Actual charged visits and peak live components.
+    std::size_t observations{0}; ///< Number of supplied observation rows.
+    std::size_t groups{0}; ///< Number of distinct cluster labels.
+    std::vector<std::size_t> group_labels; ///< Cluster labels in first-appearance order.
+    std::vector<std::size_t> group_sizes; ///< Cluster sizes in corresponding first-appearance order.
+    std::size_t qr_factorizations{0}; ///< Actual attempted dense QR factorizations.
+    std::size_t svd_factorizations{0}; ///< Actual attempted dense SVD factorizations.
+    std::size_t groups_completed{0}; ///< Number of fully resolved group scores.
+    std::size_t completed_covariance_pairs{0}; ///< Number of completed covariance triangle pairs.
+    std::size_t guarded_gram_pairs{0}; ///< Number of completed ordinary guarded Gram pairs.
+    std::size_t exact_gram_pairs{0}; ///< Number of completed exact Gram pairs, including structural zero pairs.
+    std::size_t exact_products{0}; ///< Actual charged exact-term product visits.
+    std::size_t peak_expansion_components{0}; ///< Peak number of simultaneously live stored score expansion components.
     NumericalStatus status{NumericalStatus::numerical_failure}; ///< Success requires all groups and pairs resolved.
     std::string message; ///< Explanation of incomplete numerical calculation.
-    bool complete() const noexcept {return status==NumericalStatus::success;} ///< Whether scaled covariance resolved.
+    /// @return True when all group scores and covariance pairs are resolved in scaled units.
+    bool complete() const noexcept {return status==NumericalStatus::success;}
 };
 /// @brief Estimate one-way CR0 or explicit CR1 clustered coefficient covariance.
 /// @details Uses original finite Jacobian and fitted residuals in consistent row units,

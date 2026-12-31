@@ -19,8 +19,11 @@ page_cusum.cpp,test_page_cusum.cpp,
 yule_walker.cpp,test_yule_walker.cpp,
 polynomial_endpoint_filter.cpp,test_polynomial_endpoint_filter.cpp,
 hampel_filter.cpp,test_hampel_filter.cpp,
+overlapping_allan_variance.cpp,test_overlapping_allan_variance.cpp,
+scalar_interval_state_estimator.cpp,test_scalar_interval_state_estimator.cpp,
 repetitive_compensator.cpp,test_repetitive_compensator.cpp,
 paired_extremum_seeking.cpp,test_paired_extremum_seeking.cpp,
+gaussian_chance_constraint.cpp,test_gaussian_chance_constraint.cpp,
 differentiable_models.cpp,test_differentiation.cpp,benchmark_differentiable_models
 differentiation.cpp,test_differentiation.cpp,benchmark_model_numerics
 discretization.cpp,test_discretization.cpp,benchmark_discretization

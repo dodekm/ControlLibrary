@@ -52,10 +52,11 @@ struct DOptimalMeasurementResult {
     Vector cumulative_log_gains;
     /// Sum of accepted marginal gains (computed without subtracting two potentially large log determinants).
     double total_log_gain{};
-    /// Numerical natural log determinants of the prior and the final accepted information matrices.
+    double prior_log_determinant{}; ///< Numerical natural log determinant of the prior information matrix.
+    /// Numerical natural log determinant of the final accepted information matrix.
     /// A nonnegative prior log plus accepted gains avoids losing sub-ULP information in the rounded root.
     /// For a negative prior log, the posterior root avoids subtracting potentially large rounded log totals.
-    double prior_log_determinant{},final_log_determinant{};
+    double final_log_determinant{};
     /// Upper-triangular final root in common binary units; F=(2^information_root_exponent R)^T(2^information_root_exponent R).
     /// Empty when no common representable root is available (possible for exact disjoint extreme axes).
     Matrix information_root;
@@ -71,8 +72,8 @@ struct DOptimalMeasurementResult {
     std::uint64_t direct_score_evaluations{};
     /// Number of complete direct score refreshes on the general dense route.
     Eigen::Index full_score_refreshes{};
-    /// Number of accepted dense root updates, and verified selections made using guarded projected scoring.
-    Eigen::Index factor_updates{},verified_projected_selections{};
+    Eigen::Index factor_updates{}; ///< Number of accepted dense root updates.
+    Eigen::Index verified_projected_selections{}; ///< Number of verified selections made using guarded projected scoring.
     /// Number of remaining candidate vectors updated with the orthogonal score projection.
     std::uint64_t projected_candidate_updates{};
     /// True when prior and all candidate rows admit independent coordinate information updates.

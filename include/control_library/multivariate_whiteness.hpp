@@ -50,8 +50,8 @@ struct MultivariateWhitenessOptions {
 
 /// @brief Multivariate residual diagnosis; the reference distribution is explicit, never a proof of whiteness.
 struct MultivariateWhitenessResult {
-    /// Number of residual time samples and original channels.
-    Eigen::Index sample_count{},channel_count{};
+    Eigen::Index sample_count{}; ///< Number of residual time samples (rows).
+    Eigen::Index channel_count{}; ///< Number of original residual channels (columns).
     /// Numerical rank of the centered, channel-equilibrated lag-zero sample covariance.
     Eigen::Index covariance_rank{};
     /// Effective relative rank cutoff (requested cutoff or numerical roundoff floor, whichever is larger).
@@ -81,10 +81,10 @@ struct MultivariateWhitenessResult {
     bool asymptotic_reference_available{};
     /// Monte Carlo permutation upper-tail probability (NaN when disabled), under row exchangeability.
     double permutation_p_value{std::numeric_limits<double>::quiet_NaN()};
-    /// Number of completed random row permutations and conservative upper-tail ties/exceedances.
-    int permutations_completed{},permutation_exceedances{};
-    /// Whether cross-FFT was used for the observed whitened and original-channel lag matrices.
-    bool used_fft_whitened{},used_fft_channels{};
+    int permutations_completed{}; ///< Number of completed random row permutations.
+    int permutation_exceedances{}; ///< Conservative upper-tail permutation ties and exceedances.
+    bool used_fft_whitened{}; ///< Whether cross-FFT was used for the observed whitened lag matrices.
+    bool used_fft_channels{}; ///< Whether cross-FFT was used for the observed original-channel lag matrices.
     /// Analysis calculation status, independent of whether the residuals appear white.
     NumericalStatus status{NumericalStatus::numerical_failure};
     /// Diagnostic for incomplete analysis or unavailable covariance reference.

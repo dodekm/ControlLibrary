@@ -38,20 +38,21 @@ struct NonnegativeMatrixFactorizationResult {
     Matrix right;
     int data_exponent{}; ///< Common exact binary scaling of the represented data.
     bool right_available{}; ///< Whether right has been populated.
-    /// Initial and last accepted Frobenius residual norms in scaled data units.
-    double initial_residual_norm{std::numeric_limits<double>::infinity()};
-    double residual_norm{std::numeric_limits<double>::infinity()};
+    double initial_residual_norm{std::numeric_limits<double>::infinity()}; ///< Initial Frobenius residual norm in scaled data units.
+    double residual_norm{std::numeric_limits<double>::infinity()}; ///< Last accepted Frobenius residual norm in scaled data units.
     /// Last residual norm divided by scaled data norm. Zero for exact zero
     /// data with exact zero residual; infinity for zero data with nonzero residual.
     double relative_residual{std::numeric_limits<double>::infinity()};
-    /// Maximum dimensionless projected KKT defects of the two blocks.
+    /// Maximum dimensionless projected KKT defect of the left block.
     /// Directions have unit Euclidean norm; each target row/column is
     /// scaled by its maximum data or fitted magnitude, whichever is larger.
     double left_stationarity{std::numeric_limits<double>::infinity()};
+    /// Maximum dimensionless projected KKT defect of the right block, with the same scaling convention.
     double right_stationarity{std::numeric_limits<double>::infinity()};
     /// Number of rank-one components with an identically zero factor side.
     Eigen::Index zero_components{};
-    std::size_t attempted_sweeps{},accepted_sweeps{}; ///< Actual whole-sweep work.
+    std::size_t attempted_sweeps{}; ///< Actual whole-sweep attempts, including rejected attempts.
+    std::size_t accepted_sweeps{}; ///< Actual accepted whole sweeps.
     std::size_t block_updates{}; ///< Component-block attempts, including zero directions.
     std::size_t full_residual_evaluations{}; ///< Original residual rebuilds.
     std::size_t exact_residual_entries{}; ///< Exceptional original signed residual reductions.

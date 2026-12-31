@@ -73,8 +73,8 @@ struct AOptimalMeasurementResult {
     std::vector<AOptimalTraceQuantity> marginal_trace_reductions;
     /// Cumulative reduction after each accepted selection, accumulated directly.
     std::vector<AOptimalTraceQuantity> cumulative_trace_reductions;
-    /// Prior and final weighted posterior covariance traces.
-    AOptimalTraceQuantity prior_trace,final_trace;
+    AOptimalTraceQuantity prior_trace; ///< Prior weighted covariance trace in scaled parameter coordinates.
+    AOptimalTraceQuantity final_trace; ///< Final accepted weighted posterior covariance trace in scaled parameter coordinates.
     /// False if a coupled prior metric could not be established; in
     /// that case default trace quantities are not computed zero traces.
     bool trace_available{};
@@ -113,9 +113,8 @@ struct AOptimalMeasurementResult {
     double relative_information_error{};
     /// Conservatively preflighted dense workspace entries.
     std::size_t tracked_workspace_entries{};
-    /// Completion state and diagnostic.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Completion state of the greedy calculation.
+    std::string message; ///< Diagnostic explanation of completion or incomplete work.
     /// @return True only when the requested distinct greedy count completed.
     bool complete() const noexcept {return status==NumericalStatus::success;}
 };

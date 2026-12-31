@@ -1,0 +1,56 @@
+{
+  "canonical_library_name": "ControlLibrary",
+  "canonical_version": "0.2.0",
+  "compression": {
+    "alternate_modern_same_543_members_different_zip_sha256": "b9c7ae91d54b9a23ec43c112eb088178f4cf5e0d3758b88dd0fbf1ab753bedc9",
+    "canonical_AVR_and_final": {
+      "python": "3.12.14",
+      "zlib": "1.3.2"
+    },
+    "exact_modern_provider_input": {
+      "python": "3.14.7",
+      "zlib": "1.3.1.zlib-ng"
+    }
+  },
+  "frozen_pure_build_function_sha256": "c6aeef03d80a9acde7b307020022cc52f8cfdfdc6fe7e9e7df77669a240faee8",
+  "frozen_recipe_files": {
+    "_v3_marker_guard.py": "532bcad80ef573bbf31446d1979f04d12327b15d4682dba970dacf27206a1aa8",
+    "plan-v2b-resolver.py": "e8a939f4552e576433210ed93f11a5631b657a8bfc467a38cac117f4728a7eb3",
+    "plan.py": "be4a108d84f235df26f9d74bc5a97f66473550de604887216c279f4b8a2e32d6",
+    "planning-proof.json": "9fe10e1a58e62d4fa7077903d966b1addfe613991b946e2433eba066f7b3fcd9",
+    "resolver-v2b-proof.json": "b604b883c912db5f6f57905addd5316bccc850572da9436181c4c425e922e651"
+  },
+  "historical_V2b_zip_sha256": "43d9826bd083e2e153401257b64763d459a7cb780ad46a84b9018f3215f75508",
+  "historical_marker_source_audit": {
+    "does_not_reproduce_native_source_audit": true,
+    "original_private_receipt_sha256": "29b87f6c026f44515ef8c000afd7ea6926a385ee97d18963485ee645d2a83916",
+    "raw_machine_specific_audit_not_distributed": true,
+    "selected_prior_source_markers_absent": true,
+    "status": "PRIOR_NATIVE_INPUT_LITERAL_MARKER_ABSENCE_SOURCE_ONLY"
+  },
+  "historical_source_chain_actual_receipt_sha256": "fe1e76e260c3c4f99bdbaccacdafb0591e748bd15a745ee3fb7c6e3b23eaf92d",
+  "input_archives": {
+    "avr_legacy": {
+      "bytes": 2192168,
+      "members": 664,
+      "root": "ControlLibraryAVRExperimental",
+      "sha256": "d74a36db098bf8d9dba5a2c10f42fe158c8cad9ac85e6f8895707d8ef9868766"
+    },
+    "modern_provider": {
+      "bytes": 1923370,
+      "members": 543,
+      "root": "ControlLibraryEigen",
+      "sha256": "7147f226db33d9e5e33077046bd4fae4df44ea2348c1cdf78a690f1e77dcb105"
+    }
+  },
+  "original_V3_recipe_sha256": "ba16d91d388fc05282a6cde55f82f498ab3539d2960345ee9b8a600d4a38f3af",
+  "output_archive": {
+    "bytes": 2247298,
+    "member_manifest_sha256": "4ef5a223ed9e7401382ec9e7d8ac5ae4ec45763c072149d0e7a3874e114f92ac",
+    "members": 670,
+    "root": "ControlLibrary",
+    "sha256": "46ba6b445dfb632b4962e93b90cf023e4c0470f76dd07d4e69bc1f3db38901ca"
+  },
+  "schema": 1,
+  "scope": "Exact source archive construction only; native proof separate. Never fetch, install, upload, overwrite, or substitute dependencies."
+}

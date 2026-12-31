@@ -80,6 +80,43 @@ bool magnitude_leq(ScaledMagnitude a, ScaledMagnitude b) {
     return a.exponent == b.exponent ? a.fraction <= b.fraction : a.exponent < b.exponent;
 }
 
+// A displayed norm tie can hide a nonzero squared residual tail even when
+// the tolerance is ordinary normal. Refuse only a proven violation of BOTH
+// requested bounds: the exact represented residual exceeds the absolute
+// tolerance, and the relative tolerance times the RHS L1 norm (an upper
+// bound on its L2 norm) does not exceed that absolute tolerance.
+// This narrow cold path is not a general interval-certified norm test.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool absolute_tie_definitely_outside(const Vector& residual, const Vector& rhs,
+                                     double absolute_tolerance, double relative_tolerance) {
+    using Sum = detail::QuadraticCostAccumulator;
+    const auto absolute = Sum::split(absolute_tolerance);
+    {
+        Sum squares;
+        for (Eigen::Index i = 0; i < residual.size(); ++i) {
+            if (residual[i] != 0.) {
+                const auto term = Sum::split(residual[i]);
+                squares.add(term, term, 1., false);
+            }
+        }
+        squares.add(absolute, absolute, -1., false);
+        if (squares.finish_scaled().fraction <= 0.) return false;
+    }
+    if (relative_tolerance == 0.) return true;
+    Sum bound;
+    const auto relative = Sum::split(relative_tolerance);
+    for (Eigen::Index i = 0; i < rhs.size(); ++i) {
+        if (rhs[i] != 0.)
+            bound.add(relative, Sum::split(std::abs(rhs[i])), 1., false);
+    }
+    bound.add(absolute, Sum::split(1.), -1., false);
+    return bound.finish_scaled().fraction <= 0.;
+}
+
 bool apply_checked(const KrylovOperator& op, const Vector& input, Vector& output,
                    Eigen::Index& applications) {
     ++applications;
@@ -201,6 +238,18 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
         return scaled_stopping ? magnitude_leq(scaled_vector_norm(residual), scaled_threshold)
                                : norm <= tolerance;
     };
+    // Keep the recursive trigger unchanged. Only a fresh residual can
+    // authorize convergence, so resolve the proven cold absolute-bound tie
+    // after that refresh, not during the approximate recursive gate.
+    const auto verified_meets_tolerance = [&](double norm) {
+        if (!meets_tolerance(norm)) return false;
+        if (norm == tolerance && tolerance > 0.0 &&
+            tolerance == options.absolute_tolerance &&
+            absolute_tie_definitely_outside(residual, right_hand_side,
+                options.absolute_tolerance, options.relative_tolerance))
+            return false;
+        return true;
+    };
     auto refresh_residual = [&](const Vector& iterate) {
         if (!apply_checked(apply_operator, iterate, image, result.operator_applications)) {
             result.breakdown = Breakdown::operator_failure;
@@ -222,7 +271,7 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
     const auto& precondition = options.inverse_preconditioner;
     ScaledProduct previous{0, 0};
     bool restart = true;
-    bool converged = meets_tolerance(result.residual_norm);
+    bool converged = verified_meets_tolerance(result.residual_norm);
     while (result.iterations < options.maximum_iterations && !converged) {
         if (precondition &&
             !apply_checked(precondition, residual, work, result.preconditioner_applications)) {
@@ -298,7 +347,7 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
                 return result;
             result.solution.swap(work);
             ++result.iterations;
-            converged = meets_tolerance(result.residual_norm);
+            converged = verified_meets_tolerance(result.residual_norm);
             restart = true;
             if (!converged && result.iterations < options.maximum_iterations)
                 ++result.residual_restarts;
@@ -314,7 +363,7 @@ ConjugateGradientResult conjugate_gradient(const KrylovOperator& apply_operator,
             if (!refresh_residual(result.solution)) {
                 return result;
             }
-            converged = meets_tolerance(result.residual_norm);
+            converged = verified_meets_tolerance(result.residual_norm);
             if (!converged && result.iterations < options.maximum_iterations) {
                 ++result.residual_restarts;
             }

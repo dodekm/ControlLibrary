@@ -1,0 +1,8 @@
+case,call,x_exact,residual_exact,evidence
+affine,1,-2,-13/4,analytical_not_execution
+affine,2,4,11/4,analytical_not_execution
+affine,3,5/4,0,analytical_not_execution
+same_sign,1,-2,3,analytical_not_execution
+same_sign,2,2,3,analytical_not_execution
+adjacent,1,1,-1/9007199254740992,analytical_not_execution
+adjacent,2,4503599627370497/4503599627370496,1/9007199254740992,analytical_not_execution

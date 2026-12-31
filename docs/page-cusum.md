@@ -1,5 +1,7 @@
 # Streaming two-sided tabular Page CUSUM
 
+For the textbook chapter *Two-sided tabular Page CUSUM*, see `handbook/chapters/page-cusum/standalone.tex` in the source checkout or source distribution. The historical standalone chapter and silent one-scenario focused inline client passed their separate checks; no measured numerical trace was emitted.
+
 `PageCusumDetector` in `control_library/page_cusum.hpp` provides first-threshold change detection for a caller-supplied scalar observation sequence, baseline, drift allowances and thresholds. It complements `analyze_recursive_residuals`, which forms one-step regression residuals and finite-horizon CUSUM/CUSUMSQ diagnostics; this method is the separate classical tabular Page recurrence, not a regression fit or calibrated fixed-horizon significance test.
 
 ## Exact represented recurrence and chronology

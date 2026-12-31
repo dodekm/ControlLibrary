@@ -712,9 +712,11 @@ void test_representable_affine_time_grid() {
     };
     // Empty expected clock means a genuinely invalid grid. Finite reference
     // nodes are specific dyadic values, not the implementation's FMA result.
-    std::vector<double> decimal_grid;
-    for (int k = 0; k <= 4; ++k)
-        decimal_grid.push_back(-0.3 + k * 0.1); // existing accepted clock
+    // Independent two-round binary64 reference for the accepted legacy
+    // grid. In particular k=3 is 2^-54, not the fused result 2^-55.
+    const std::vector<double> decimal_grid{
+        -0x1.3333333333333p-2, -0x1.9999999999999p-3,
+        -0x1.9999999999998p-4, 0x1p-54, 0x1.999999999999cp-4};
     const std::vector<GridCase> cases{
         {-big, big, 2, {-big, 0.0, big}},
         {-maximum, maximum, 2, {-maximum, 0.0, maximum}},

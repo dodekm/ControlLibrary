@@ -29,9 +29,13 @@ struct DeterministicSubspaceOptions {
 struct DeterministicSubspaceResult {
     DiscreteStateSpace model; ///< Physical input/output units, arbitrary identified state gauge; empty on failure.
     Vector initial_state; ///< Initial state in returned model coordinates; empty on failure.
-    Eigen::VectorXi input_exponents,output_exponents; ///< Channel units are 2^exponent.
+    Eigen::VectorXi input_exponents; ///< Input channel units are 2^exponent, repeated over lags.
+    Eigen::VectorXi output_exponents; ///< Output channel units are 2^exponent, repeated over lags.
     Vector projected_singular_values; ///< Descending singular values in normalized projected Hankel coordinates.
-    Eigen::Index input_rank{},projected_rank{},shift_rank{},parameter_rank{}; ///< Resolved numerical ranks.
+    Eigen::Index input_rank{}; ///< Resolved numerical rank of the future-input row space (zero on autonomous route).
+    Eigen::Index projected_rank{}; ///< Resolved numerical rank of the projected output basis.
+    Eigen::Index shift_rank{}; ///< Resolved numerical rank of the observability shift fit.
+    Eigen::Index parameter_rank{}; ///< Resolved numerical rank of the joint parameter-design fit.
     double relative_input_null_error{std::numeric_limits<double>::infinity()}; ///< Input QR trailing-coordinate defect; zero for no input.
     double projected_absolute_rank_floor{}; ///< Conservative absolute projection roundoff floor from original normalized Hankel.
     double relative_projected_tail{std::numeric_limits<double>::infinity()}; ///< Actual residual of retained projected basis.
@@ -41,13 +45,15 @@ struct DeterministicSubspaceResult {
     double parameter_stationarity{std::numeric_limits<double>::infinity()}; ///< Maximum normalized LS score defect.
     double relative_normalized_recurrence_error{std::numeric_limits<double>::infinity()}; ///< Fitted normalized model's original-record residual.
     double relative_physical_recurrence_error{std::numeric_limits<double>::infinity()}; ///< Physically mapped model's original-record residual in normalized output units.
-    std::size_t qr_factorizations{},svd_factorizations{}; ///< Actual factorization attempts.
+    std::size_t qr_factorizations{}; ///< Actual attempted QR factorizations.
+    std::size_t svd_factorizations{}; ///< Actual attempted SVD factorizations.
     std::size_t exact_affine_replays{}; ///< Exceptional original signed-product reductions.
     std::size_t rounded_affine_to_zero{}; ///< Actual nonzero computed affine sums rounding to zero, not original data loss.
     std::size_t tracked_workspace_entries{}; ///< Checked conservative named dense-entry budget.
     bool verified_model{}; ///< True only after all numerical checks and physical conversion.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical completion status.
+    std::string message; ///< Diagnostic explanation of status.
+    /// @return True only when the physically mapped model passed the numerical verification.
     bool complete() const noexcept {return verified_model&&status==NumericalStatus::success;}
 };
 

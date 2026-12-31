@@ -37,8 +37,9 @@ struct PidTimeDelayTuningResult {
     double kp{std::numeric_limits<double>::quiet_NaN()}; ///< Parallel input/output gain.
     double ki{std::numeric_limits<double>::quiet_NaN()}; ///< Parallel input/(output*time) gain.
     double kd{std::numeric_limits<double>::quiet_NaN()}; ///< Parallel input*time/output gain.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical completion status of the tuning calculation.
+    std::string message; ///< Diagnostic explanation of status.
+    /// @return True only when the required finite series and parallel feedback forms were computed.
     bool complete() const noexcept { return status == NumericalStatus::success; }
 };
 

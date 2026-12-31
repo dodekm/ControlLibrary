@@ -47,7 +47,7 @@ struct NelderMeadResult {
     /// Number of completed simplex transformations.
     std::size_t iterations{0};
 
-    /// @brief True if both simplex and objective spread tolerances were met.
+    /// @return True if both simplex and objective spread tolerances were met.
     /// This is a local stopping heuristic, not a proof of stationarity.
     bool complete() const noexcept {
         return status == NumericalStatus::success;

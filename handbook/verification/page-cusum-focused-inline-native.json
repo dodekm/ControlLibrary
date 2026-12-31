@@ -1,0 +1,54 @@
+{
+  "actual_compile_link_run_exit_status": [
+    0,
+    0,
+    0
+  ],
+  "actual_execution_receipt_sha256": "61618833abe47987232b7f2f5a4f29be5244e59d30c45055d783693fa45a3c1a",
+  "actual_scenarios_by_listing": 1,
+  "analytical_calibration_csv_sha256": "1db1bf2b909889ec0ebb3ab325dfa7d83d1b799b1dd10528e93d45dc63938f6d",
+  "analytical_reference_csv_sha256": "908467fda73738ab1b5e18b41128c8f60fe0eacfcfbdbbceaad4a0b16faeee13",
+  "analytical_reversal_alias_and_calibration_not_native_trace": true,
+  "current_page_method_files_exact_at_editorial_cut": {
+    "cmake/tests/consumer/page_cusum.cpp": "4b071db4e9532f5f1acec7851af7b65e7731309c31b2a5615c5f461a03979c0e",
+    "docs/page-cusum.md": "a9643848e2e1156780e6000f191576c2e7bfa5f14b852edefc2d4449b7c617ac",
+    "examples/page_cusum_consumer.cpp": "4b071db4e9532f5f1acec7851af7b65e7731309c31b2a5615c5f461a03979c0e",
+    "include/control_library/page_cusum.hpp": "df363009a51959e191e4a778042fc23194399ca06599175578e24f1b5e232064",
+    "src/page_cusum.cpp": "4cd9b9cef4e928833470ef2b1dab25eb472ef3e49acca62e98ca5926916b5e14",
+    "src/quadratic_cost_accumulator.hpp": "cf41d6c744e7704cea9c23e1f9e50e4c0bae95d01e06fd58aaa24c0b660a8670",
+    "tests/test_page_cusum.cpp": "7ba3a7da7fe4275d12ef05d9351bc8f286ba39671df9ce11f84a8f0403fbb02c"
+  },
+  "explicit_return_check_groups_by_listing": 4,
+  "historical_compilation_receipt_sha256": "c4dec8f3c82d4f3c9e05967890c4bf3a4e4f1787a678ae52307b87a075d4acc5",
+  "historical_independent_method_receipt_sha256": "5186fbf524c057207daebff81e953571c81b6f1f21322c210284c46854cc9691",
+  "historical_method_owner_bytes": 16927,
+  "historical_method_owner_sha256": "25bab8960886bae9a01413d45aa6cbff41cd8afc259aa7abfe2547189c8455fc",
+  "historical_method_tests_separate": {
+    "direct_public_consumer_pass": true,
+    "fenv_controls": 2790,
+    "focused_assertions": 16360,
+    "focused_scenarios": 77
+  },
+  "independent_actual_readback_sha256": "b596df143709ab68d3cc3581f1dc6d181f8ad0fa704a2cd7ff9add7e4ac93e66",
+  "instrumentation_added": false,
+  "listing_raw_bytes": 564,
+  "listing_sha256": "0bdd7a8df7710dc7591f3a775bbc8e7b3eb78bc6fa3e0b54d3cce689f1555678",
+  "numeric_trace_emitted": false,
+  "scope": "Exact instructional listing in chapters/page-cusum/body.tex, one silent checked scenario and four explicit return-check groups; direct strict Windows GCC C++17 client linked to previously certified method owner, not a new whole-library, installed-package, all-platform, timing or physical test.",
+  "status": "ACTUAL_FOCUSED_INLINE_CLIENT_EXIT_ZERO_NO_NUMERICAL_TRACE",
+  "stderr_bytes": 0,
+  "stdout_bytes": 0,
+  "strict_client_flags": [
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-frounding-math",
+    "-ffp-contract=off",
+    "-fno-fast-math"
+  ],
+  "success_marker_emitted": false,
+  "tex_pdf_render_visual_not_performed_by_editor": true
+}

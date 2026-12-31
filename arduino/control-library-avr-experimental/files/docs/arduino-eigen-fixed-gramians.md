@@ -1,0 +1,22 @@
+# Fixed-size Eigen finite-horizon Gramians
+
+The main desktop `finite_horizon_gramian_factors` API remains unchanged, with its logarithmic square-root factor algorithm and extended exponent safeguards. This separate real Eigen fixed-size adapter computes the **direct Gramian matrices** for constrained targets using actual `Eigen::Matrix<Real,N,N>` operations. It does not replace the desktop factors or pretend to match their extreme-range performance/accuracy. It depends on the fixed Eigen state-space adapter and its actual upstream Arduino Eigen provider, not a substitute matrix implementation.
+
+For a finite discrete model, a positive nominal sample time and integer `samples >= 0`:
+
+* `fixed_reachability_gramian(model,samples,W)` evaluates `W_r = sum_{j=0}^{samples-1} A^j B B^T (A^T)^j`, equivalently `W[0]=0`, `W[k+1]=A W[k] A^T+B B^T`.
+* `fixed_observability_gramian(model,samples,W)` evaluates `W_o = sum_{j=0}^{samples-1} (A^T)^j C^T C A^j`, equivalently `W[0]=0`, `W[k+1]=A^T W[k] A+C^T C`.
+
+These are discrete sample sums in state units using Euclidean input/output coordinates, not time integrals. D does not enter the state Gramians, though the supplied complete model is validated. Finite unstable models are allowed for a finite horizon. No gain, stability, rank, observability or controllability certification is implied by a finite numerical matrix. In particular nonnegative diagonal and represented symmetry are **not a proof of positive semidefiniteness**; use appropriate numerical analysis for that conclusion. No actual plant or hardware is controlled.
+
+## Implementation and limits
+
+Each function independently validates the model and signed 64-bit horizon. The zero horizon returns zero before forming B B^T or C^T C. Zero input/output channel counts and exactly zero raw B/C produce an exact zero result immediately, even for an enormous finite unstable A or horizon (and avoid an empty Eigen product evaluator). These are mathematically justified shortcuts, not hardware-dependent restrictions. All other horizons use a direct O(samples) recurrence; choose suitable horizons for target execution deadlines. No arbitrary count/dimension cap exists in this adapter. It is intentionally not the desktop logarithmic binary-composition method.
+
+All matrix products are genuine Eigen operations with independent local targets for `noalias()`. The explicit live workspace is at most three N-by-N native scalar matrices (seed, result, work) plus actual target Eigen evaluator scratch and model/result storage. One Gramian can be computed at a time; the example reuses output memory. Actual compiler, ELF map, stack margin, Flash and RAM proof remain mandatory on constrained targets; matrix object sizes and allocator/assertion behavior depend on the actual Eigen provider. Fixed compile-time syntax alone does not establish feasibility. The source does not impose an architecture-specific size cap.
+
+Only success writes the output matrix. This also permits the caller to intentionally reuse the model A object as the final output, because no write occurs until every required calculation succeeds. Both products of each congruence and the sum are checked for a finite result; a negative diagonal is refused instead of being clipped. Off-diagonal pairs are symmetrized with an overflow-aware arithmetic average, preserving rounded symmetry. Refuse a nonzero raw B row / C column whose complete native squared norm becomes zero, rather than silently treating that reachability/observability seed channel as exactly zero. Loss of smaller finite contributions or severe cancellation/underflow may remain elsewhere in native recurrence arithmetic. No universal exactness, PSD, accuracy, stability, or performance claim. The actual scalar format (including binary32 double), underflow behavior and nontrapping default-nearest arithmetic of the shared fixed adapter apply.
+
+## Evidence
+
+The standalone native acceptance client covers exact finite SISO/MIMO sums, nilpotent/unstable dynamics, empty channels, zero/negative horizons, direct feedthrough exclusion, aliasing, detected squared-norm underflow, finite extreme inputs, and transactionality. The example uses simulated small matrices and no physical I/O. Source-only exact Fraction oracle independently compares direct impulse sums and recurrence with dyadic fixtures and checks actual local upstream Eigen file identities and untouched desktop API. No native compiler execution, Arduino installation/upload, actual stack use or real-time measurements are claimed by this proposal.

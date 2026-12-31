@@ -15,8 +15,10 @@ namespace control_library {
 struct CanonicalCorrelationOptions {
     /// Remove separate sample means (true) or use physical zero.
     bool center{true};
-    /// Positive physical variable changes, empty means unit scales.
-    Vector x_scales,y_scales;
+    /// Positive physical scales for x-side variables; empty selects unit scales.
+    Vector x_scales;
+    /// Positive physical scales for y-side variables; empty selects unit scales.
+    Vector y_scales;
     /// Number of retained canonical pairs; zero retains all resolved pairs.
     Eigen::Index order{};
     /// Relative singular-value rank cutoff in each scaled design, in [0,1).
@@ -42,9 +44,8 @@ struct CanonicalCorrelationOptions {
 /// @brief Affine normalized coordinate map and rank diagnostics for one side.
 /// @ingroup cl_identification
 struct CanonicalCorrelationSide {
-    /// Original variable count and positive physical variable scales.
-    Eigen::Index dimension{};
-    Vector variable_scales;
+    Eigen::Index dimension{}; ///< Original variable count of this side.
+    Vector variable_scales; ///< Positive physical variable scales of this side.
     /// High physical center (sample mean or zero).
     Vector center;
     /// Remaining center displacement in scaled normalized units:
@@ -68,13 +69,12 @@ struct CanonicalCorrelationSide {
     double effective_relative_rank_tolerance{};
     /// True if the full-column-rank QR screen passed.
     bool used_qr{};
-    /// Attempted pivoted QR and thin SVD counts.
-    std::size_t qr_factorizations{},svd_factorizations{};
+    std::size_t qr_factorizations{}; ///< Attempted pivoted QR count.
+    std::size_t svd_factorizations{}; ///< Attempted thin SVD count.
     /// Frobenius triangular condition estimate if QR was attempted.
     double qr_condition_estimate{std::numeric_limits<double>::infinity()};
-    /// Data basis orthogonality error and represented basis-map consistency.
-    double basis_orthogonality_error{std::numeric_limits<double>::infinity()};
-    double basis_map_error{std::numeric_limits<double>::infinity()};
+    double basis_orthogonality_error{std::numeric_limits<double>::infinity()}; ///< Actual data-basis orthogonality error.
+    double basis_map_error{std::numeric_limits<double>::infinity()}; ///< Represented basis-map consistency error.
     /// Count of sample mean columns using signed original product reductions.
     std::size_t exact_center_columns{};
     /// Nonzero data differences/center terms lost by the common scale.
@@ -84,11 +84,12 @@ struct CanonicalCorrelationSide {
 /// @brief Canonical correlations, verified weight maps and finite-sample diagnostics.
 /// @ingroup cl_identification
 struct CanonicalCorrelationResult {
-    /// Number of paired observations and effective contrast rows.
-    Eigen::Index sample_count{},working_rows{};
+    Eigen::Index sample_count{}; ///< Number of paired observations.
+    Eigen::Index working_rows{}; ///< Effective contrast rows: sample_count minus one when centered, otherwise sample_count.
     /// True if separate sample means were removed.
     bool centered{};
-    CanonicalCorrelationSide x,y;
+    CanonicalCorrelationSide x; ///< Resolved x-side coordinate, weight and rank diagnostics.
+    CanonicalCorrelationSide y; ///< Resolved y-side coordinate, weight and rank diagnostics.
     /// All descending resolved canonical correlations in [0,1].
     /// Small rounded overshoots above one are reported separately.
     Vector correlations;
@@ -102,9 +103,9 @@ struct CanonicalCorrelationResult {
     /// Largest computed correlation overshoot above one before the
     /// permitted verified rounding clamp.
     double maximum_correlation_overshoot{};
-    /// Frobenius defects of the actual retained score scatter matrices
-    /// relative to identity.
+    /// Frobenius defect of the actual retained x-score scatter matrix relative to identity.
     double x_score_orthogonality_error{std::numeric_limits<double>::infinity()};
+    /// Frobenius defect of the actual retained y-score scatter matrix relative to identity.
     double y_score_orthogonality_error{std::numeric_limits<double>::infinity()};
     /// Frobenius defect of retained cross scatter relative to the diagonal
     /// reported canonical correlations.
@@ -118,9 +119,8 @@ struct CanonicalCorrelationResult {
     std::size_t cross_svd_factorizations{};
     /// Conservatively preflighted tracked dense entry count.
     std::size_t tracked_workspace_entries{};
-    /// Status and diagnostic message.
-    NumericalStatus status{NumericalStatus::numerical_failure};
-    std::string message;
+    NumericalStatus status{NumericalStatus::numerical_failure}; ///< Numerical completion status.
+    std::string message; ///< Diagnostic explanation of status.
     /// @return True only when the retained canonical maps passed their verification.
     bool complete() const noexcept {return status==NumericalStatus::success;}
 };

@@ -389,6 +389,114 @@ void cancelling_positive_products() {
             "The exact fallback must still reject cancelled genuinely negative curvature");
 }
 
+void verified_absolute_norm_ties() {
+    // All inputs are dyadic. For a represented vector (t, t*2^-27),
+    // exact norm squared is t^2*(1+2^-54), strictly above t^2;
+    // the usual displayed norm rounds back to t. Check both direct
+    // and scale-safe norm routes, signs, coordinate order and a small
+    // nonzero relative tolerance whose exact L1 upper bound is below t.
+    for (int exponent : {-700, -511, -20, 0, 20, 511, 700}) {
+        const double t = std::ldexp(1., exponent);
+        const double tail = std::ldexp(1., exponent - 27);
+        for (double sign : {-1., 1.}) {
+            for (bool reverse : {false, true}) {
+                Vector b = Eigen::Vector2d(sign * t, -sign * tail);
+                if (reverse) b.reverseInPlace();
+                for (double relative : {0., 1e-8}) {
+                    ConjugateGradientOptions o;
+                    o.maximum_iterations = 0;
+                    o.absolute_tolerance = t;
+                    o.relative_tolerance = relative;
+                    const auto rejected = conjugate_gradient(identity, b, o);
+                    require(!rejected.complete() &&
+                                rejected.status == NumericalStatus::max_iterations &&
+                                rejected.breakdown == Breakdown::none &&
+                                rejected.solution.isZero(0.) && rejected.residual_norm == t &&
+                                rejected.iterations == 0 && rejected.operator_applications == 1 &&
+                                rejected.preconditioner_applications == 0 &&
+                                rejected.residual_restarts == 0,
+                            "Fresh norm tie must not hide an exact absolute-bound excess");
+                }
+            }
+        }
+        ConjugateGradientOptions o;
+        o.maximum_iterations = 0;
+        o.absolute_tolerance = t;
+        o.relative_tolerance = 0.;
+        const auto equal = conjugate_gradient(identity, Eigen::Vector2d(t, 0.), o);
+        const auto inside = conjugate_gradient(identity, Eigen::Vector2d(.5*t, .5*t), o);
+        const auto outside = conjugate_gradient(identity, Eigen::Vector2d(std::nextafter(t,
+                                  std::numeric_limits<double>::infinity()), 0.), o);
+        require(equal.complete() && equal.residual_norm == t && equal.operator_applications == 1,
+                "Exact absolute tolerance equality remains acceptable");
+        require(inside.complete() && inside.operator_applications == 1,
+                "Ordinary strict interior norm unchanged");
+        require(!outside.complete() && outside.operator_applications == 1,
+                "Ordinary strict exterior norm unchanged");
+    }
+
+    ConjugateGradientOptions o;
+    o.maximum_iterations = 0;
+    o.absolute_tolerance = 1.;
+    o.relative_tolerance = 0.;
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    const auto hidden = conjugate_gradient(identity, Eigen::Vector2d(1., tiny), o);
+    require(!hidden.complete() && hidden.residual_norm == 1. && hidden.operator_applications == 1,
+            "The exact squared tail can itself underflow");
+
+    const double q = 0x1p-27;
+    const Vector r = Eigen::Vector2d(1., q);
+    const Vector b = 2. * r;
+    o.initial_guess = r;
+    o.relative_tolerance = .5;
+    // The true relative threshold is EXACTLY ||r||, despite a displayed
+    // rounded absolute threshold of 1. Do not blanket reject this tie.
+    const auto relative_equal = conjugate_gradient(identity, b, o);
+    require(relative_equal.complete() && relative_equal.residual_norm == 1. &&
+                relative_equal.operator_applications == 1 && relative_equal.iterations == 0,
+            "Exact relative-bound equality must not be rejected by an absolute-only proof");
+    o.absolute_tolerance = 0.;
+    const auto relative_only = conjugate_gradient(identity, b, o);
+    require(relative_only.complete() && relative_only.operator_applications == 1,
+            "Unchanged relative-only comparison");
+    o.absolute_tolerance = 1.;
+    o.initial_guess = Eigen::Vector2d(1., -q);
+    const auto relative_l1_equal = conjugate_gradient(identity, Eigen::Vector2d(2., 0.), o);
+    require(!relative_l1_equal.complete() && relative_l1_equal.residual_norm == 1. &&
+                relative_l1_equal.operator_applications == 1,
+            "Exact relative L1 upper-bound equality is enough to reject an absolute excess");
+
+    o = {};
+    o.absolute_tolerance = 1.;
+    o.relative_tolerance = 0.;
+    o.maximum_iterations = 1;
+    const auto recovered = conjugate_gradient(identity, r, o);
+    require(recovered.complete() && recovered.solution == r && recovered.residual_norm == 0. &&
+                recovered.iterations == 1 && recovered.operator_applications == 3 &&
+                recovered.residual_restarts == 0,
+            "Once the false initial success is rejected, the available CG step solves identity");
+
+    // SPD 2x2 A with exact alpha=1 on the first update (both displayed
+    // positive inner products are 1). The actual residual after the
+    // fresh product is (2^-28,-1/2), whose exact norm exceeds 1/2.
+    const auto apply = [=](const Vector& x, Vector& y) {
+        y << (1.-q)*x[0]+.5*x[1], .5*x[0]+x[1];
+    };
+    o.absolute_tolerance = .5;
+    const auto partial = conjugate_gradient(apply, r, o);
+    require(!partial.complete() && partial.status == NumericalStatus::max_iterations &&
+                partial.breakdown == Breakdown::none && partial.solution == r &&
+                partial.residual_norm == .5 && partial.iterations == 1 &&
+                partial.operator_applications == 3 && partial.residual_restarts == 0,
+            "Reject a false displayed tie after final explicit residual refresh");
+    o.maximum_iterations = 2;
+    const auto restarted = conjugate_gradient(apply, r, o);
+    require(restarted.complete() && restarted.residual_norm < .5 &&
+                restarted.iterations == 2 && restarted.operator_applications == 5 &&
+                restarted.residual_restarts == 1,
+            "Keep the recursive trigger and use the remaining budget after false explicit tie");
+}
+
 void breakdowns() {
     const Vector b = Eigen::Vector2d(1., 0.);
     for (double pivot : {-1., 0.}) {
@@ -473,6 +581,7 @@ int main() {
     subnormal_stopping_comparison();
     condensed_horizon();
     cancelling_positive_products();
+    verified_absolute_norm_ties();
     breakdowns();
     validation();
 }

@@ -92,11 +92,12 @@ void continuous_reference() {
 void discrete_full_range_grid_validation() {
     const double limit = std::numeric_limits<double>::max();
     const double tiny = std::numeric_limits<double>::denorm_min();
-    for (int mode = 0; mode < 10; ++mode) {
+    for (int mode = 0; mode < 12; ++mode) {
         for (int derivatives = 0; derivatives < 3; ++derivatives) {
             double period = 1.0;
             std::vector<double> times;
-            const bool valid = mode == 0 || mode == 1 || mode == 2 || mode == 3 || mode == 7 || mode == 9;
+            const bool valid = mode == 0 || mode == 1 || mode == 2 || mode == 3 ||
+                               mode == 7 || mode == 9 || mode == 10;
             if (mode == 0 || mode == 5) {
                 period = limit;
                 times = {-limit, 0.0, mode == 0 ? limit : 0.5 * limit};
@@ -107,16 +108,29 @@ void discrete_full_range_grid_validation() {
                 period = 3333333333333333.5;
                 check(std::fma(3.0, period, initial) == 0.5,
                       "Independent correctly rounded cancellation endpoint");
-                for (int k = 0; k < 4; ++k)
-                    times.push_back(mode == 2 ? initial + k * period : std::fma(double(k), period, initial));
+                // Independent binary64 nodes: separate elapsed rounding
+                // produces 0 at k=3; the fused clock produces 0.5.
+                times = {-0x1.1c37937e08000p+53, -0x1.7af4c4a80aaaap+52,
+                         -0x1.7af4c4a80aaaap+51, mode == 2 ? 0.0 : 0.5};
                 if (mode == 4)
                     times.back() = 0.25; // matches neither conventional nor fused grid
-            } else if (mode == 3 || mode == 6) {
+            } else if (mode == 3 || mode == 6 || mode == 10 || mode == 11) {
                 period = 0.1;
-                for (int k = 0; k < 7; ++k)
-                    times.push_back(-0.3 + k * period);
+                // Independent legacy (two-round) clock, particularly the
+                // near-zero k=3 node, without compiler-dependent arithmetic.
+                times = {-0x1.3333333333333p-2, -0x1.9999999999999p-3,
+                         -0x1.9999999999998p-4, 0x1p-54,
+                         0x1.999999999999cp-4, 0x1.999999999999ap-3,
+                         0x1.3333333333335p-2};
                 if (mode == 6)
                     times[2] = times[1];
+                if (mode == 10) { // correctly rounded fused grid
+                    times[3] = 0x1p-55;
+                    times[5] = 0x1.999999999999bp-3;
+                    times[6] = 0x1.3333333333334p-2;
+                }
+                if (mode == 11)
+                    times[3] = 0x1.8p-55; // neither clock matches near zero
             } else if (mode == 7) {
                 period = 0.75 * limit;
                 times = {-period, 0.0, period};

@@ -95,11 +95,15 @@ class SmithDelayPredictor {
     /// @brief Initialize with every prior nominal output assumed equal to y_m[0].
     /// Explicit constant-prehistory convention, not a reconstruction of past model states.
     /// Same model, caps, arithmetic and range requirements as the explicit-history constructor.
+    /// @param nominal Finite discrete strictly proper SISO model with positive sample period.
+    /// @param initial_state Finite nominal state at sample zero.
+    /// @param options Delay length and model/history size caps.
     /// @return Predictor at sample zero with the specified constant nominal output history.
     static SmithDelayPredictor constant_prehistory(const DiscreteStateSpace& nominal,
                         const Vector& initial_state,const SmithDelayPredictorOptions& options={});
 
     /// @brief Evaluate corrected feedback from a finite measured output without changing memory.
+    /// @param measured_output Finite measured delayed output at the current sample.
     /// @throws std::invalid_argument If the measurement is not finite.
     /// @throws std::overflow_error If the corrected feedback cannot be represented.
     /// @throws std::runtime_error On detected unsupported arithmetic.
@@ -110,6 +114,7 @@ class SmithDelayPredictor {
     /// The current nominal output is appended to the delay history; next state and
     /// its nominal output are checked before either state or history is committed.
     /// A finite candidate state with an unrepresentable nominal output is rejected.
+    /// @param applied_input Finite input actually applied over the next sample interval.
     /// @throws std::invalid_argument If the applied input is nonfinite.
     /// @throws std::overflow_error On sample-index, next-state or next-output range failure.
     /// @throws std::runtime_error On detected unsupported arithmetic.
@@ -117,9 +122,12 @@ class SmithDelayPredictor {
 
     /// @brief Reset sample index, nominal state and explicit chronological output history.
     /// Same initial-state/history requirements as construction. Failure is transactional.
+    /// @param initial_state Finite nominal state at the new sample zero.
+    /// @param nominal_history Exactly delay_samples() finite previous nominal outputs, oldest first; empty at zero delay.
     void reset(const Vector& initial_state,const Vector& nominal_history);
     /// @brief Reset to the new state and a constant nominal-output prehistory assumption.
     /// Same initial-state requirements as construction. Failure is transactional.
+    /// @param initial_state Finite nominal state at the new sample zero; its nominal output fills the prehistory.
     void reset_constant_prehistory(const Vector& initial_state);
 
     /// @return Borrow the represented current nominal state.

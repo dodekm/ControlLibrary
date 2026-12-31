@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// External standard-library compatibility subset for stock AVR, not Eigen.
+// This precedes Arduino_AVRSTL's incomplete <limits>; its known include guard
+// prevents duplicate definitions. Use only with the exact tested AVR ABI.
+#pragma once
+#if defined(__STD_HEADER_LIMITS)
+#error "Include the compatibility limits before original incomplete AVRSTL limits"
+#endif
+#define __STD_HEADER_LIMITS 1
+#include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
+#include <float.h>
+#if !defined(__AVR__) || CHAR_BIT != 8 || INT_MAX != 32767
+#error "Exact stock AVR ABI required"
+#endif
+static_assert(FLT_RADIX==2 && sizeof(float)==4 && sizeof(double)==4 && sizeof(long double)==4 && FLT_MANT_DIG==24 && DBL_MANT_DIG==24 && LDBL_MANT_DIG==24 && FLT_MAX_EXP==128 && DBL_MAX_EXP==128 && LDBL_MAX_EXP==128 && FLT_MIN_EXP==-125 && DBL_MIN_EXP==-125 && LDBL_MIN_EXP==-125,"Stock binary32 float/double/long double only");
+namespace std {
+enum float_round_style {round_indeterminate=-1,round_toward_zero=0,round_to_nearest=1,round_toward_infinity=2,round_toward_neg_infinity=3};
+enum float_denorm_style {denorm_indeterminate=-1,denorm_absent=0,denorm_present=1};
+template<class T>struct numeric_limits {
+ static const bool is_specialized=false,is_signed=false,is_integer=false,is_exact=false,has_infinity=false,has_quiet_NaN=false,has_signaling_NaN=false,has_denorm_loss=false,is_iec559=false,is_bounded=false,is_modulo=false,traps=false,tinyness_before=false;
+ static const int digits=0,digits10=0,max_digits10=0,radix=0,min_exponent=0,min_exponent10=0,max_exponent=0,max_exponent10=0;
+ static const float_denorm_style has_denorm=denorm_absent;static const float_round_style round_style=round_toward_zero;
+ static T (min)(){return T();}static T (max)(){return T();}static T lowest(){return T();}static T epsilon(){return T();}static T round_error(){return T();}static T infinity(){return T();}static T quiet_NaN(){return T();}static T signaling_NaN(){return T();}static T denorm_min(){return T();}
+};
+#define CL_EIGEN_INT_LIMIT(T,LO,HI,SIGNED) template<>struct numeric_limits<T>{ \
+ static const bool is_specialized=true,is_signed=SIGNED,is_integer=true,is_exact=true,has_infinity=false,has_quiet_NaN=false,has_signaling_NaN=false,has_denorm_loss=false,is_iec559=false,is_bounded=true,is_modulo=!SIGNED,traps=false,tinyness_before=false; \
+ static const int digits=sizeof(T)*CHAR_BIT-(SIGNED?1:0),digits10=(digits*301)/1000,max_digits10=0,radix=2,min_exponent=0,min_exponent10=0,max_exponent=0,max_exponent10=0; \
+ static const float_denorm_style has_denorm=denorm_absent;static const float_round_style round_style=round_toward_zero; \
+ static T (min)(){return static_cast<T>(LO);}static T (max)(){return static_cast<T>(HI);}static T lowest(){return (min)();}static T epsilon(){return T(0);}static T round_error(){return T(0);}static T infinity(){return T(0);}static T quiet_NaN(){return T(0);}static T signaling_NaN(){return T(0);}static T denorm_min(){return T(0);} \
+};
+// Use a helper type token for multiword integer types, keeping expressions valid.
+typedef signed char cl_schar;typedef unsigned char cl_uchar;typedef unsigned short cl_ushort;typedef unsigned int cl_uint;typedef unsigned long cl_ulong;typedef long long cl_ll;typedef unsigned long long cl_ull;
+static_assert(sizeof(cl_ll)*CHAR_BIT==64 && sizeof(cl_ull)*CHAR_BIT==64,
+              "Stock AVR integer compatibility requires native 64-bit long long");
+CL_EIGEN_INT_LIMIT(char,CHAR_MIN,CHAR_MAX,(CHAR_MIN<0)) CL_EIGEN_INT_LIMIT(cl_schar,SCHAR_MIN,SCHAR_MAX,true) CL_EIGEN_INT_LIMIT(cl_uchar,0,UCHAR_MAX,false)
+CL_EIGEN_INT_LIMIT(short,SHRT_MIN,SHRT_MAX,true) CL_EIGEN_INT_LIMIT(cl_ushort,0,USHRT_MAX,false) CL_EIGEN_INT_LIMIT(int,INT_MIN,INT_MAX,true) CL_EIGEN_INT_LIMIT(cl_uint,0,UINT_MAX,false)
+CL_EIGEN_INT_LIMIT(long,LONG_MIN,LONG_MAX,true) CL_EIGEN_INT_LIMIT(cl_ulong,0,ULONG_MAX,false) CL_EIGEN_INT_LIMIT(cl_ll,INT64_MIN,INT64_MAX,true) CL_EIGEN_INT_LIMIT(cl_ull,0,UINT64_MAX,false)
+#undef CL_EIGEN_INT_LIMIT
+template<>struct numeric_limits<bool>{static const bool is_specialized=true,is_signed=false,is_integer=true,is_exact=true,has_infinity=false,has_quiet_NaN=false,has_signaling_NaN=false,has_denorm_loss=false,is_iec559=false,is_bounded=true,is_modulo=false,traps=false,tinyness_before=false;static const int digits=1,digits10=0,max_digits10=0,radix=2,min_exponent=0,min_exponent10=0,max_exponent=0,max_exponent10=0;static const float_denorm_style has_denorm=denorm_absent;static const float_round_style round_style=round_toward_zero;static bool (min)(){return false;}static bool (max)(){return true;}static bool lowest(){return false;}static bool epsilon(){return false;}static bool round_error(){return false;}static bool infinity(){return false;}static bool quiet_NaN(){return false;}static bool signaling_NaN(){return false;}static bool denorm_min(){return false;}};
+#define CL_EIGEN_FLOAT_LIMIT(T,P,INF,NAN,DN) template<>struct numeric_limits<T>{ \
+ static const bool is_specialized=true,is_signed=true,is_integer=false,is_exact=false,has_infinity=true,has_quiet_NaN=true,has_signaling_NaN=false,has_denorm_loss=false,is_iec559=(FLT_RADIX==2&&P##_MANT_DIG==24&&P##_MAX_EXP==128&&sizeof(T)==4),is_bounded=true,is_modulo=false,traps=false,tinyness_before=false; \
+ static const int digits=P##_MANT_DIG,digits10=P##_DIG,max_digits10=2+static_cast<long>(digits)*30103L/100000L,radix=FLT_RADIX,min_exponent=P##_MIN_EXP,min_exponent10=P##_MIN_10_EXP,max_exponent=P##_MAX_EXP,max_exponent10=P##_MAX_10_EXP; \
+ static const float_denorm_style has_denorm=denorm_present;static const float_round_style round_style=round_to_nearest; \
+ static T (min)(){return P##_MIN;}static T (max)(){return P##_MAX;}static T lowest(){return -P##_MAX;}static T epsilon(){return P##_EPSILON;}static T round_error(){return static_cast<T>(.5);}static T infinity(){return INF;}static T quiet_NaN(){return NAN;}static T signaling_NaN(){return NAN;}static T denorm_min(){return DN;} \
+};
+CL_EIGEN_FLOAT_LIMIT(float,FLT,__builtin_huge_valf(),__builtin_nanf(""),__FLT_DENORM_MIN__)
+CL_EIGEN_FLOAT_LIMIT(double,DBL,__builtin_huge_val(),__builtin_nan(""),__DBL_DENORM_MIN__)
+CL_EIGEN_FLOAT_LIMIT(long double,LDBL,__builtin_huge_vall(),__builtin_nanl(""),__LDBL_DENORM_MIN__)
+#undef CL_EIGEN_FLOAT_LIMIT
+template<class T>struct numeric_limits<const T>:numeric_limits<T>{};template<class T>struct numeric_limits<volatile T>:numeric_limits<T>{};template<class T>struct numeric_limits<const volatile T>:numeric_limits<T>{};
+
+ } // namespace std

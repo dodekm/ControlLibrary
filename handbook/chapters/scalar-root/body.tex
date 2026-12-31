@@ -1,0 +1,352 @@
+\chapter{Safeguarded scalar root finding}
+\label{ch:scalar-root}
+\textbf{Public module:} \clapi{scalar_root.hpp}. \textbf{Method ID:}
+\nolinkurl{scalar_root.solve_scalar_root_bracketed}. Source bound to ControlLibrary
+0.2.0, local S256 snapshot. This chapter treats the desktop binary64 API;
+embedded targets and compiler configurations require separate evidence.
+
+\section{Purpose and boundaries}
+Suppose an equilibrium temperature of a simulated vessel is specified by a
+continuous scalar heat-balance residual. Given a lower and upper trial
+measurement, one wants a root rather than merely a point with a small residual.
+Other applications include scalar parameter calibration and locating a crossing
+of a modeled response. Derivatives may be unavailable or costly. The solver
+uses a sign-changing bracket with safeguarded interpolation rather than an
+unbounded Newton step. The family of methods combining interpolation with
+bisection has an established theoretical history \cite{brent1971zero}; the
+implementation here is its own safeguarded method, not a byte-for-byte Brent
+implementation or a claim of the original algorithm's precise iteration bound.
+
+Let $f:[a_0,b_0]\subset\RR\to\RR$ be deterministic and continuous, with
+finite distinct endpoints and finite sampled values. The mathematical problem is
+\begin{equation} f(x_\star)=0,\qquad x_\star\in[a_0,b_0].\end{equation}
+The API additionally permits equal endpoints. A sampled zero at either
+endpoint suffices; otherwise nonzero opposite signs are needed. Continuity
+and reliable sampled signs imply by the intermediate value theorem that a root
+lies in a sign-changing bracket. This need not be the only root. A discontinuity,
+noisy or state-dependent callback, or a zero caused by underflow invalidates this
+interpretation. No derivative, monotonicity or convexity is required for the
+sign-bracket claim. The callback and output residual share whatever physical units
+$f$ has; $a$, $b$, and the absolute width tolerance share the units of $x$.
+The relative width tolerance is dimensionless.
+
+\section{Termination and bracketing invariant}
+For retained endpoints $a<b$ with nonzero $f_a=f(a)$ and $f_b=f(b)$ of opposite
+signs, define the width and scale
+\begin{equation} h=b-a,\qquad s=\max(\absval{a},\absval{b}),\qquad
+T=\varepsilon_a+\varepsilon_r s.\end{equation}
+The exact-real comparison of represented quantities is $h\leq T$. The other
+success condition is an evaluated zero, which collapses the interval to that
+sample. The result chooses the retained endpoint with smaller $\absval{f}$;
+equal magnitudes choose the lower endpoint. Its residual is a callback value,
+not an interpolant prediction. If a valid bracket contains $x_\star$, then
+$\absval{\widehat{x}-x_\star}\le h$ for this endpoint estimate. A midpoint would
+have bound $h/2$, but the API does not promise a midpoint estimate.
+For a differentiable function with $\absval{f'}\ge m>0$ throughout a bracket,
+the mean value theorem also gives $\absval{\widehat{x}-x_\star}\le
+\absval{f(\widehat{x})}/m$. That extra assumption is not made by this solver.
+In particular, $f(x)=\delta(x-x_\star)$ with very small $\delta$ shows why a
+small residual alone is not a location certificate.
+
+At an admissible interior point $u\in(a,b)$ with a finite nonzero sample, exactly
+one endpoint has the same sign as $f(u)$; replacing that endpoint leaves the
+other sign unchanged. The new interval is strictly contained in the old one.
+This algebraic invariant is independent of how the interior proposal was
+obtained. The code compares nonzero sign bits rather than forming $f_a f_b$,
+which might underflow or overflow. It never uses an unevaluated interpolated
+residual to update the bracket.
+
+\section{Interpolation and safeguarding}
+\subsection{Bisection and secant}
+Bisection uses the middle point $a+h/2$ in exact arithmetic. It costs one
+additional evaluation and halves the interval unless the zero is sampled.
+Secant interpolation solves the linear model passing through $(a,f_a)$ and
+$(b,f_b)$:
+\begin{equation}
+x_{\mathrm{s}}=a-f_a\frac{b-a}{f_b-f_a}.
+\end{equation}
+For opposite signs this is the convex combination of the endpoints. Express
+it from the smaller-residual endpoint $p$ toward the other endpoint $q$:
+\begin{equation}
+ t=\frac{\absval{f_p}}{\absval{f_p}+\absval{f_q}}\in(0,1/2],\qquad
+ x_{\mathrm{s}}=p+t(q-p).
+\end{equation}
+This representation is algebraically identical, preserves a small weight,
+and allows rescaling residuals by an exact power of two to reduce range risk.
+A secant proposal can repeatedly approach one endpoint without dramatically
+shrinking the bracket. Hence the solver does not rely on secant convergence
+alone.
+
+\subsection{Inverse quadratic interpolation}
+After retaining a third previously sampled point $c$ (the just replaced
+endpoint), let $p$ be the best current endpoint, $q$ the other endpoint, and
+$y_i=f_i$. If all three coordinates and values are distinct, interpolate the
+inverse relation $x=P(y)$ by a polynomial through $(f_i,x_i)$:
+\begin{equation}
+ P(y)=\sum_{i\in\{p,q,c\}} x_i\prod_{j\ne i}\frac{y-f_j}{f_i-f_j}.
+\end{equation}
+The root proposal is $P(0)$. Since the Lagrange basis sums to one, anchor at
+$p$ to reduce cancellation:
+\begin{align}
+w_q&=\frac{f_p}{f_q-f_p}\frac{f_c}{f_q-f_c}, &
+w_c&=\frac{f_p}{f_c-f_p}\frac{f_q}{f_c-f_q},\\
+x_{\mathrm{iqi}}&=p+(q-p)w_q+(c-p)w_c.
+\end{align}
+The code rescales coordinates and residuals using powers of two, rejects
+algebraically or numerically coincident samples, and rejects any proposal
+outside the strict interior. This protects the bracket even when the inverse
+interpolation model is inadequate; there is no assumption that $f$ admits a
+global inverse.
+
+\subsection{Progress rule and chronology}
+Let the previous interval be $[a,b]$. A replacement of the upper endpoint is
+substantial if the new point is at most $a+3h/4$; a replacement of the lower
+endpoint is substantial if the new point is at least $a+h/4$. The implementation
+uses rounded convex interpolations for these progress diagnostics. If an
+interpolation-led iteration removes less than one quarter, the subsequent
+iteration bisects. If inverse quadratic interpolation is unavailable or rejected,
+try secant; if that proposal is not strictly interior, use the midpoint and, if
+necessary, the next representable point toward the other endpoint. A secant
+proposal that rounds to its anchor first tries its adjacent representable point
+toward the far endpoint. In ideal exact real
+arithmetic, for any two consecutive successful nonzero updates, either one
+removes at least a quarter or a poorly contracting interpolation is followed by
+bisection. Thus the remaining width is at most $3/4$ of the width two updates
+earlier. This explanatory bound is not asserted unchanged for finite binary64
+rounded progress thresholds, near adjacency or budget/failure termination.
+
+\begin{lstlisting}[language={},caption={Algorithm chronology (pseudocode)}]
+validate callback, endpoints, tolerances, budget
+sample lower; accept sampled zero
+if endpoints equal: return infeasible
+sample upper; accept sampled zero
+if signs agree: return infeasible
+retain sign bracket, no previous sample, poor = false
+repeat:
+    if exact width criterion: return success
+    if next representable float after a is b: return tolerance_not_met
+    if prior poor contraction: propose midpoint
+    else: propose admissible IQI if available, otherwise secant
+    if proposal is not strictly interior: midpoint, then nextafter
+    sample proposal if budget permits; nonfinite -> numerical_failure
+    increment successful-update count
+    if sampled zero: collapse bracket, return success
+    replace same-sign endpoint; keep discarded sample
+    update contraction diagnostic and retain best endpoint
+\end{lstlisting}
+Width is tested before adjacency and before another callback: a bracket already
+satisfying tolerance can finish even with no remaining evaluation budget.
+Budget exhaustion is checked before invoking the callback. Failed/nonfinite
+evaluations count toward the evaluation budget but do not increment the
+successful-update count. A callback exception propagates instead of producing
+a result structure.
+
+\section{Numerical design and limitations}
+The mathematical width is not necessarily representable in binary64, even if
+both endpoints are finite. A convex coordinate expression using a fused
+multiply-add avoids an overflowing difference when the calculated difference
+is nonfinite. Ordinary secant weights are computed using residual exponent
+scaling. If the weight is subnormal or zero after division, the fallback
+combines the interval-width exponent with the original near residual's
+mantissa and exponent before rounding the coordinate displacement. A tiny
+fraction across a very wide interval can thus produce a meaningful movement.
+Every candidate must still be strictly interior. This is a strategy against
+unnecessary range loss, not an assurance of a correctly rounded secant point
+or inverse quadratic point for all inputs.
+
+For the width test, write the signed margin
+\begin{equation}\label{eq:scalar-root-margin}
+ m_h=b-a-\varepsilon_a-\varepsilon_r\max(\absval{a},\absval{b}).
+\end{equation}
+For absolute-only tolerance and normal endpoints, absolute tolerance and
+rounded difference, a strict comparison of the rounded width against the
+represented tolerance gives the same order as the ideal difference: a monotone
+rounding map fixes a represented tolerance. The code checks the raw zero
+representation of relative tolerance, not only its floating comparison. At
+rounded equality, a same-sign exact-subtraction case is identified using the
+Sterbenz condition \cite{sterbenz1974floating}: if $|x|/2\le |y|\le2|x|$
+and the needed half-endpoint is normal and exactly representable, subtraction
+between the same-sign finite values is exact. The source checks this with an
+explicit normal bound on the larger magnitude. A directed-mode overflow which
+rounds to the finite maximum can still yield a correct \emph{strict} ordering;
+an ambiguous equality does not prove equality of the mathematical margin.
+Other cases use a rounded-margin/error-envelope test, then a signed exact
+accumulation of the represented terms of Eq.~\eqref{eq:scalar-root-margin}
+when that test cannot decide. For example, with $a=1$, $b=1+2^{-52}$,
+$\varepsilon_a=2^{-54}$ and $\varepsilon_r=0$, adjacent endpoints do not meet
+tolerance. The represented double grid, not the mathematical existence of a
+root, limits refinement.
+
+The contract presumes meaningful callback evaluations and standard nontrapping
+binary64 arithmetic \cite{ieee7542019scalarroot}, not flush-to-zero behavior or
+callbacks whose output depends on incidental sticky exception flags. The width
+shortcut can change incidental flags even with unchanged numerical results and
+callback chronology; no equality of those flags is promised. A nonfinite result
+from a callback is detected but not repaired; exceptions propagate. For a
+deterministic continuous function with trustworthy signs, interior evaluation
+and finite budget safeguard the returned bracket; not every root problem is
+well-conditioned. In exact arithmetic a bounded-contraction estimate follows
+from the two-iteration progress rule, but finite precision can stop earlier
+at adjacent values. Work is $O(E)$ for $E$ callback evaluations with a bounded
+number of scalar operations/samples per iteration at fixed binary64 precision.
+The callback's own work and memory are additional. There is no claim of
+heap-free \clapi{std::function} ownership, exception-free execution or
+universal speed-up.
+
+\section{Exact public C++ contract}
+\noindent Include \clapi{<control_library/scalar_root.hpp>}; all names are in
+\clapi{control_library}. The function accepts a callable with signature
+\clapi{double(double)}, a finite ordered interval, and optional settings:
+\begin{lstlisting}[language=C++]
+ScalarRootResult solve_scalar_root_bracketed(
+    const std::function<double(double)>& function,
+    double lower, double upper,
+    const ScalarRootOptions& options = {});
+\end{lstlisting}
+\begin{center}
+\begin{tabular}{@{}p{0.44\linewidth}p{0.48\linewidth}@{}}
+\toprule
+\textbf{Option field} & \textbf{Default and interpretation}\\\midrule
+\clapi{absolute_tolerance} & $10^{-12}$, nonnegative width in $x$ units\\
+\clapi{relative_tolerance} & $10^{-10}$, nonnegative relative width\\
+\clapi{maximum_evaluations} & $128$, counts endpoint calls too\\\bottomrule
+\end{tabular}
+\end{center}
+The callback must not be empty; endpoints and tolerances must be finite,
+$\texttt{lower}\le\texttt{upper}$, tolerances nonnegative and not both zero,
+and budget positive. Invalid input throws \clapi{std::invalid_argument}.
+\begin{center}
+\begin{tabular}{@{}p{0.44\linewidth}p{0.48\linewidth}@{}}
+\toprule
+\textbf{Result fields} & \textbf{Meaning}\\\midrule
+\clapi{estimate}, \clapi{residual} & Best retained finite sampled point and
+actual residual; NaN until a finite sample exists.\\
+\clapi{bracket_lower}, \clapi{bracket_upper} & Retained endpoints (initial
+interval if not yet updated).\\
+\clapi{lower_residual}, \clapi{upper_residual} & Evaluated endpoint residuals;
+NaN if not evaluated.\\
+\clapi{bracketed} & True after an opposite-sign finite bracket or a sampled zero.\\
+\clapi{status} & Shared \clapi{NumericalStatus} termination enumeration.\\
+\clapi{evaluations}, \clapi{iterations} & Callback calls, including a nonfinite
+result; successful interior evaluations only, respectively.\\
+\clapi{complete()} & True if and only if status is success.\\\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\begin{tabular}{@{}p{0.34\linewidth}p{0.58\linewidth}@{}}
+\toprule
+\textbf{Status} & \textbf{Interpretation}\\\midrule
+\clapi{success} & Evaluated zero or certified width condition.\\
+\clapi{infeasible} & No opposite-sign bracket/endpoint zero. Not a proof that
+there are no roots.\\
+\clapi{max_iterations} & Callback budget exhausted; retained valid bracket, if
+established, remains available.\\
+\clapi{tolerance_not_met} & No representable interior binary64 point while
+width still exceeds tolerance.\\
+\clapi{numerical_failure} & Nonfinite callback value; retained valid bracket,
+if already established, remains available.\\\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Worked examples and independent reference}
+For the affine residual $f(x)=x-5/4$ on $[-2,4]$, endpoints give $-13/4$ and
+$11/4$. The upper endpoint is the near sample. In exact arithmetic, $t=11/24$
+and $4-6t=5/4$. In round-to-nearest binary64 the rounded $t$ and one fused
+multiply-add round the proposed coordinate to exactly $5/4$ (independent
+rational calculation). The expected callback chronology is:
+\begin{center}
+\begin{tabular}{rrr}\toprule
+Call & $x$ & $f(x)$\\\midrule
+1 & $-2$ & $-13/4$\\
+2 & $4$ & $11/4$\\
+3 & $5/4$ & $0$\\\bottomrule
+\end{tabular}
+\end{center}
+Expected result under those arithmetic assumptions: status success, collapsed
+interval $[5/4,5/4]$, three evaluations and one iteration. This table is an
+analytical reference, not a new executed example receipt.
+
+For a nonlinear example, $f(x)=\cos(x)-x$ on $[0,1]$ is continuous, strictly
+decreasing ($f'(x)=-\sin(x)-1<0$) and has an opposite-sign bracket. Its unique
+root is approximately $0.7390851332$. The actual callback chronology need not
+match ideal real arithmetic exactly: libm evaluation and interpolation round.
+The worked example checks success and a conservative location bound, rather
+than inventing an iteration trace.
+
+Two negative controls prevent misleading success interpretations. For
+$f(x)=x^2-1$ on $[-2,2]$, both endpoint residuals are $3$ although roots $\pm1$
+exist; expect \clapi{infeasible}, not \clapi{success}. For adjacent doubles
+$a=1$, $b=1+2^{-52}$, take $f(x)=(x-1)-2^{-53}$ and absolute tolerance
+$2^{-54}$. The exact root is halfway between the endpoints; both evaluated
+residuals are nonzero and opposite. Expect \clapi{tolerance_not_met} with the
+valid bracket, two callback evaluations and no interior iteration. For new
+applications choose meaningful scaling, explicitly check status and bracket,
+and validate that the callback's finite signs are reliable.
+
+\lstinputlisting[language=C++,caption={Runnable public-only example: trace and regression checks.}]{examples/scalar-root/example.cpp}
+
+The companion CMake project under \clapi{examples/scalar-root} links the
+installed, version-matched \clapi{ControlLibrary::ControlLibrary} target.
+It emits CSV sampled evaluations and separate terminal diagnostics; the analysis
+script accepts only an actual successful run with exact source/build evidence and
+creates a vector plot of sampled $x$ and residual by callback order. The
+analytical reference is kept separately from executed data.
+\section{Observed focused tutorial execution}
+\label{sec:scalar-root-observed}
+The actual focused native example was compiled as a fresh public-only
+translation unit and linked to the exact certified strict Windows GCC/UCRT
+owner object. Its execution returned exit zero with 14 sampled callback
+records and four terminal cases. The following table reports that actual
+observed callback chronology; it is separate from the analytical reference.
+
+\begin{table}[htbp]
+\centering
+\caption{Observed focused tutorial results; residual values are evaluated
+callback values, not independently exact real residuals.}
+\label{tab:scalar-root-observed}
+\begin{tabular}{@{}lp{0.29\linewidth}rrr@{}}
+\toprule
+Case & Status & Evaluations & Iterations & Residual\\
+\midrule
+Affine & \clapi{success} & 3 & 1 & $0$\\
+Cosine & \clapi{success} & 7 & 5 & $0$\\
+Same sign & \clapi{infeasible} & 2 & 0 & $3$\\
+Adjacent & \clapi{tolerance_not_met} & 2 & 0 & $-2^{-53}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The affine run returned the exact represented value $5/4$. The cosine
+run returned the represented value printed as $0.73908513321516067$
+and its floating-point callback returned zero. This does \emph{not}
+mean the represented value solves the real transcendental equation
+exactly. Independent rational alternating-series enclosures for
+$\cos(x)$ and interval bisection of the real equation show that the
+true residual at the represented sample is approximately
+$-5.12758\times10^{-17}$; the returned value is above the true real
+root by approximately $3.064\times10^{-17}$. The actual reported
+zero reflects callback arithmetic. The same-sign and adjacent controls
+returned their expected non-success statuses. This illustrates why
+a sampled-zero or threshold status cannot substitute for a physical or
+exact-real solution certificate.
+
+\IfFileExists{chapters/scalar-root/figures/scalar-root-trace.pdf}{%
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.93\linewidth]{chapters/scalar-root/figures/scalar-root-trace.pdf}
+\caption{Actual verified callback samples for the affine and cosine
+tutorials; no interpolation is used to infer unobserved values. The
+plotted residual is the sampled callback result.}
+\label{fig:scalar-root-actual-trace}
+\end{figure}%
+}{\clpending{Actual callback CSV and terminal diagnostics exist. The verified
+observed trace figure has not been staged in this source snapshot.}}
+
+The evidence binds the exact live public owner/header at the current
+source snapshot, the certified prior strict owner, fresh tutorial object,
+link and execution receipt, and the complete sampled CSV and terminal
+diagnostics. See \nolinkurl{verification/scalar-root-actual.json}.
+This is a focused native execution, not a full library build, full
+CTest suite, installed-package execution or cross-platform numerical
+guarantee. The separately generated module PDF and handbook visual
+verification are tracked in their own actual artifact receipts.

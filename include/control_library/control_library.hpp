@@ -23,6 +23,7 @@
 #include <control_library/fixed_gain_compensator.hpp>
 #include <control_library/repetitive_compensator.hpp>
 #include <control_library/paired_extremum_seeking.hpp>
+#include <control_library/gaussian_chance_constraint.hpp>
 #include <control_library/differentiable_models.hpp>
 #include <control_library/differentiation.hpp>
 #include <control_library/discretization.hpp>
@@ -118,6 +119,8 @@
 #include <control_library/yule_walker.hpp>
 #include <control_library/polynomial_endpoint_filter.hpp>
 #include <control_library/hampel_filter.hpp>
+#include <control_library/overlapping_allan_variance.hpp>
+#include <control_library/scalar_interval_state_estimator.hpp>
 #include <control_library/rigid_body_dynamics.hpp>
 #include <control_library/robotics.hpp>
 #include <control_library/robust_least_squares.hpp>
